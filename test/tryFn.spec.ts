@@ -225,6 +225,77 @@ describe('tryFn', () => {
       expect((2 as any) instanceof wrapped).toBe(false);
     });
 
+    /**
+     * A custom check ran with the wrapper as `this`, so one comparing `this`
+     * answered differently, and one reading a `#private` static through it
+     * threw a `TypeError`.
+     */
+    it("should run the function's own instance check against the function", () => {
+      const members = new WeakSet<object>();
+      const fn: any = Object.defineProperty(function g(): void {}, Symbol.hasInstance, {
+        value(this: unknown, value: object): boolean {
+          return this === fn && members.has(value);
+        },
+        configurable: true,
+      });
+      const member = {};
+      members.add(member);
+
+      expect(member instanceof (tryFn(fn) as any)).toBe(true);
+    });
+
+    it('should run an instance check reading a #private static against the class', () => {
+      class Brand {
+        static #members = new WeakSet<object>();
+
+        static make(): object {
+          const made = {};
+          Brand.#members.add(made);
+
+          return made;
+        }
+
+        static [Symbol.hasInstance](this: typeof Brand, value: object): boolean {
+          return this.#members.has(value);
+        }
+      }
+
+      expect(Brand.make() instanceof (tryFn(Brand as any) as any)).toBe(true);
+      expect({} instanceof (tryFn(Brand as any) as any)).toBe(false);
+    });
+
+    it('should run an inherited custom instance check against the function', () => {
+      const parent = Object.defineProperty(function p(): void {}, Symbol.hasInstance, {
+        value(this: unknown): boolean {
+          return this === child;
+        },
+        configurable: true,
+      });
+      const child = Object.setPrototypeOf(function c(): void {}, parent);
+
+      expect({} instanceof (tryFn(child) as any)).toBe(true);
+    });
+
+    it('should read the same instance check each time', () => {
+      const wrapped = tryFn(Point) as any;
+
+      expect(wrapped[Symbol.hasInstance]).toBe(wrapped[Symbol.hasInstance]);
+    });
+
+    /** A proxy must report a non-configurable, read-only property as it is. */
+    it('should pass a fixed instance check through as it is', () => {
+      const check = function (this: unknown): boolean {
+        return this === wrapped;
+      };
+      const fn = Object.defineProperty(function g(): void {}, Symbol.hasInstance, {
+        value: check,
+      });
+      const wrapped = tryFn(fn) as any;
+
+      expect(wrapped[Symbol.hasInstance]).toBe(check);
+      expect({} instanceof wrapped).toBe(true);
+    });
+
     it('should check instances against a subclass of the wrapper', () => {
       const Sub = class extends (tryFn(Point) as any) {} as any;
 

@@ -84,17 +84,28 @@ export function tryFn<F extends (...args: any[]) => any>(
     },
   };
 
-  // `x instanceof wrapper` runs the inherited check against the wrapper,
-  // which has none of a bound function's internal slots: it falls back to a
-  // `prototype` a bound function lacks, and throws. Run against the function
-  // instead, it answers as it did unwrapped. Anything inheriting from the
-  // wrapper is checked against itself, as it would be anyway.
-  const { hasInstance } = {
-    hasInstance(this: unknown, value: unknown): boolean {
-      return Reflect.apply(defaultHasInstance, this === wrapper ? fn : this, [
-        value,
-      ]);
-    },
+  // `x instanceof wrapper` runs the instance check with the wrapper as `this`.
+  // The inherited one then finds none of a bound function's internal slots,
+  // falls back to a `prototype` a bound function lacks, and throws; a custom
+  // one comparing `this`, or reading a `#private` static through it, answers
+  // differently or throws. Run against the function instead, each answers as
+  // it did unwrapped. Anything inheriting from the wrapper is checked against
+  // itself, as it would be anyway. One stand-in per check, so reading
+  // `Symbol.hasInstance` twice reads the same function.
+  const checks = new WeakMap<Function, Function>();
+  const answerCheck = (check: Function): Function => {
+    let answer = checks.get(check);
+
+    if (!answer) {
+      ({ hasInstance: answer } = {
+        hasInstance(this: unknown, value: unknown): unknown {
+          return Reflect.apply(check, this === wrapper ? fn : this, [value]);
+        },
+      });
+      checks.set(check, answer);
+    }
+
+    return answer;
   };
 
   // There is no `apply` trap. A callable proxy without one calls the function
@@ -106,9 +117,10 @@ export function tryFn<F extends (...args: any[]) => any>(
      * receiver, as `set` passes writes: the wrapper itself reads as the
      * function, and an object inheriting from it reads as itself.
      *
-     * The inherited `Symbol.hasInstance` is answered with one that checks
-     * against the function. One the function declares is its own, and passes
-     * through untouched.
+     * `Symbol.hasInstance` is answered with one that runs the check against
+     * the function, inherited or its own. One the function has fixed as
+     * non-configurable and read-only passes through untouched, as a proxy must
+     * report it, and still sees the wrapper as `this`.
      *
      * @throws if the function has since fixed a `try` of its own, which a
      * proxy may not answer over
@@ -127,9 +139,9 @@ export function tryFn<F extends (...args: any[]) => any>(
       );
 
       return property === Symbol.hasInstance &&
-        value === defaultHasInstance &&
-        !Object.hasOwn(target, property)
-        ? hasInstance
+        isFunction(value) &&
+        !isFixed(target, property)
+        ? answerCheck(value)
         : value;
     },
 
@@ -223,8 +235,16 @@ export function tryFn<F extends (...args: any[]) => any>(
   return wrapper;
 }
 
-/** The instance check every function inherits. */
-const defaultHasInstance = Function.prototype[Symbol.hasInstance];
+/**
+ * Whether the function's own property is one a proxy must report as it is: a
+ * non-configurable, read-only data property, whose value `get` may not answer
+ * over.
+ */
+const isFixed = (target: object, property: PropertyKey): boolean => {
+  const own = Reflect.getOwnPropertyDescriptor(target, property);
+
+  return own?.configurable === false && own.writable === false;
+};
 
 /**
  * Anything but a function is refused before anything is built.

@@ -552,6 +552,10 @@ Through the wrapper:
 - `.try` is typed as the function's call alone, so its properties read as
   `never` through it, but its construct signatures stay: `new` on `.try` still
   type-checks, and throws.
+- A `Symbol.hasInstance` the function fixed as non-configurable and read-only —
+  `Object.defineProperty` with its defaults, or `Object.freeze(fn)` — must be
+  reported as it is, so `instanceof` runs it with the wrapper as `this` rather
+  than the function. Any other check runs against the function.
 - `String(wrapped)` reads `function () { [native code] }` rather than the
   function's source. That is how a callable proxy stringifies; hold the original
   to read its source.
