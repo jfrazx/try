@@ -84,6 +84,19 @@ export function tryFn<F extends (...args: any[]) => any>(
     },
   };
 
+  // `x instanceof wrapper` runs the inherited check against the wrapper,
+  // which has none of a bound function's internal slots: it falls back to a
+  // `prototype` a bound function lacks, and throws. Run against the function
+  // instead, it answers as it did unwrapped. Anything inheriting from the
+  // wrapper is checked against itself, as it would be anyway.
+  const { hasInstance } = {
+    hasInstance(this: unknown, value: unknown): boolean {
+      return Reflect.apply(defaultHasInstance, this === wrapper ? fn : this, [
+        value,
+      ]);
+    },
+  };
+
   // There is no `apply` trap. A callable proxy without one calls the function
   // with the caller's `this` and arguments, which is all forwarding a direct
   // call means, so `obj.parse(x)` runs against `obj` as it did unwrapped.
@@ -92,6 +105,10 @@ export function tryFn<F extends (...args: any[]) => any>(
      * `try` is answered here, and every other read passes through with its
      * receiver, as `set` passes writes: the wrapper itself reads as the
      * function, and an object inheriting from it reads as itself.
+     *
+     * The inherited `Symbol.hasInstance` is answered with one that checks
+     * against the function. One the function declares is its own, and passes
+     * through untouched.
      *
      * @throws if the function has since fixed a `try` of its own, which a
      * proxy may not answer over
@@ -103,7 +120,17 @@ export function tryFn<F extends (...args: any[]) => any>(
         return attempt;
       }
 
-      return Reflect.get(target, property, receiver === wrapper ? target : receiver);
+      const value = Reflect.get(
+        target,
+        property,
+        receiver === wrapper ? target : receiver,
+      );
+
+      return property === Symbol.hasInstance &&
+        value === defaultHasInstance &&
+        !Object.hasOwn(target, property)
+        ? hasInstance
+        : value;
     },
 
     /**
@@ -195,6 +222,9 @@ export function tryFn<F extends (...args: any[]) => any>(
 
   return wrapper;
 }
+
+/** The instance check every function inherits. */
+const defaultHasInstance = Function.prototype[Symbol.hasInstance];
 
 /**
  * Anything but a function is refused before anything is built.

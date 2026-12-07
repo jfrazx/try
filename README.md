@@ -549,6 +549,9 @@ Through the wrapper:
 - A class is not a function to call, and the types refuse one. From JavaScript,
   `.try()` on a class catches its "cannot be invoked without 'new'" error, which
   a direct call throws first. Wrap a class with `tryClass`.
+- `.try` is typed as the function's call alone, so its properties read as
+  `never` through it, but its construct signatures stay: `new` on `.try` still
+  type-checks, and throws.
 - `String(wrapped)` reads `function () { [native code] }` rather than the
   function's source. That is how a callable proxy stringifies; hold the original
   to read its source.

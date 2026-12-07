@@ -195,6 +195,43 @@ describe('tryFn', () => {
       expect(point.x).toBe(1);
     });
 
+    it('should answer instanceof as the original does', () => {
+      const Wrapped = tryFn(Point) as any;
+
+      expect(new Wrapped(1) instanceof Wrapped).toBe(true);
+      expect({} instanceof Wrapped).toBe(false);
+    });
+
+    /**
+     * The inherited instance check reads the bound target from an internal
+     * slot the wrapper does not have, and fell back to a `prototype` a bound
+     * function lacks, throwing a `TypeError`.
+     */
+    it('should answer instanceof for a bound function as the original does', () => {
+      const Wrapped = tryFn(Point.bind({ x: 0 })) as any;
+
+      expect(new Wrapped(1) instanceof Wrapped).toBe(true);
+      expect(new (Point as any)(1) instanceof Wrapped).toBe(true);
+      expect({} instanceof Wrapped).toBe(false);
+    });
+
+    it("should keep the function's own instance check", () => {
+      const fn = Object.defineProperty(function g(): void {}, Symbol.hasInstance, {
+        value: (value: unknown) => value === 1,
+      });
+      const wrapped = tryFn(fn) as any;
+
+      expect((1 as any) instanceof wrapped).toBe(true);
+      expect((2 as any) instanceof wrapped).toBe(false);
+    });
+
+    it('should check instances against a subclass of the wrapper', () => {
+      const Sub = class extends (tryFn(Point) as any) {} as any;
+
+      expect(new Sub(1) instanceof Sub).toBe(true);
+      expect(new (Point as any)(1) instanceof Sub).toBe(false);
+    });
+
     /** As for `tryWrap`: nothing rewrites the `new.target` a constructor sees. */
     it('should keep the wrapper as new.target', () => {
       function Target(this: { target: unknown }): void {
@@ -385,6 +422,22 @@ describe('tryFn', () => {
       Object.freeze(fn);
 
       expect(() => wrapped.try).toThrow(PINNED);
+    });
+
+    it('should explain a try fixed on the function as an accessor with no getter', () => {
+      const { fn, wrapped } = fresh();
+
+      Object.defineProperty(fn, 'try', { set() {} });
+
+      expect(() => wrapped.try).toThrow(PINNED);
+    });
+
+    it('should go on answering try over a non-configurable accessor with a getter', () => {
+      const { fn, wrapped } = fresh();
+
+      Object.defineProperty(fn, 'try', { get: () => 1 });
+
+      expect(typeof wrapped.try).toBe('function');
     });
 
     it('should go on answering try over a non-configurable one still writable', () => {

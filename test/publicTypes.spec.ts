@@ -32,6 +32,25 @@ describe('public type surface', () => {
     expect([s, n]).toEqual(['a', 1]);
   });
 
+  it('should keep a generic function generic through .try', () => {
+    const identity = <T>(x: T): T => x;
+    const s: string = tryFn(identity).try('a');
+
+    expect(s).toBe('a');
+  });
+
+  it("should keep the function's properties off .try", () => {
+    const debounced = Object.assign(() => 1, { cancel: (): void => {} });
+    const wrapped = tryFn(debounced);
+
+    wrapped.cancel();
+
+    // the directive is the assertion: `.try` is the call alone, and carries
+    // none of the function's properties at runtime
+    // @ts-expect-error cancel is not on .try
+    expect(() => wrapped.try.cancel()).toThrow(TypeError);
+  });
+
   it('should not accept a class', () => {
     // the directive is the assertion: it fails to compile if a class is ever
     // accepted
