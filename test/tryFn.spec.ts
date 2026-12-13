@@ -232,12 +232,16 @@ describe('tryFn', () => {
      */
     it("should run the function's own instance check against the function", () => {
       const members = new WeakSet<object>();
-      const fn: any = Object.defineProperty(function g(): void {}, Symbol.hasInstance, {
-        value(this: unknown, value: object): boolean {
-          return this === fn && members.has(value);
+      const fn: any = Object.defineProperty(
+        function g(): void {},
+        Symbol.hasInstance,
+        {
+          value(this: unknown, value: object): boolean {
+            return this === fn && members.has(value);
+          },
+          configurable: true,
         },
-        configurable: true,
-      });
+      );
       const member = {};
       members.add(member);
 
@@ -265,12 +269,16 @@ describe('tryFn', () => {
     });
 
     it('should run an inherited custom instance check against the function', () => {
-      const parent = Object.defineProperty(function p(): void {}, Symbol.hasInstance, {
-        value(this: unknown): boolean {
-          return this === child;
+      const parent = Object.defineProperty(
+        function p(): void {},
+        Symbol.hasInstance,
+        {
+          value(this: unknown): boolean {
+            return this === child;
+          },
+          configurable: true,
         },
-        configurable: true,
-      });
+      );
       const child = Object.setPrototypeOf(function c(): void {}, parent);
 
       expect({} instanceof (tryFn(child) as any)).toBe(true);
