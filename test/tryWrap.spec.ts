@@ -302,6 +302,124 @@ describe('tryWrap and the members it exposes', () => {
 });
 
 /**
+ * The member map only takes keys the type of the target names. When the type is
+ * wrong about what is there — an under-declared `.d.ts`, an untyped object —
+ * the caller widens the target to say what is, and the map and `.try` follow
+ * the widened type with every check intact. Issue #43.
+ */
+describe('tryWrap and a member the type does not declare', () => {
+  // cspell:ignore recnnect
+  class Sdk {
+    connect(): string {
+      return 'connected';
+    }
+  }
+
+  // what a hand-written `.d.ts` might leave out: the member is there at
+  // runtime, but `Sdk` does not declare it
+  const sdk = Object.assign(new Sdk(), {
+    reconnect(delay: number): string {
+      throw new Error(`no route after ${delay}ms`);
+    },
+  }) as Sdk;
+
+  type ActualSdk = Sdk & { reconnect(delay: number): string };
+
+  it('should refuse the member against the declared type', () => {
+    // the directive only compiles while the boundary holds: the widened
+    // target below is the way past it, not a looser map
+    expect(() =>
+      // @ts-expect-error `reconnect` is not declared on Sdk
+      tryWrap(sdk, { reconnect: {} }),
+    ).not.toThrow();
+  });
+
+  it('should reach the member through a widened target, typed from the widening', () => {
+    const client = tryWrap(sdk as ActualSdk, {
+      reconnect: { returnOnError: 'offline' },
+    });
+
+    const result: string = client.try.reconnect(100);
+
+    expect(result).toBe('offline');
+    expect(() => client.reconnect(100)).toThrow('no route after 100ms');
+    expect(client.connect()).toBe('connected');
+  });
+
+  it('should still refuse a typo beside the widened member', () => {
+    expect(() =>
+      // @ts-expect-error `recnnect` is a typo
+      tryWrap(sdk as ActualSdk, { reconnect: {}, recnnect: {} }),
+    ).toThrow(`Property 'recnnect' not supported`);
+  });
+
+  it('should still leave an unmapped member out of .try', () => {
+    const client = tryWrap(sdk as ActualSdk, { reconnect: {} });
+
+    expect(() =>
+      // @ts-expect-error `connect` was not mapped
+      client.try.connect(),
+    ).toThrow(`Property 'connect' does not exist in TryMap`);
+  });
+
+  it('should reach a member of an object typed only as object', () => {
+    const untyped: object = {
+      parse(raw: string): unknown {
+        return JSON.parse(raw);
+      },
+    };
+
+    const parser = tryWrap(untyped as { parse(raw: string): unknown }, {
+      parse: { returnOnError: null },
+    });
+
+    expect(parser.try.parse('nope')).toBeNull();
+    expect(parser.try.parse('[1]')).toEqual([1]);
+  });
+
+  it('should leave a private member unreachable from the types', () => {
+    class Guarded {
+      private secret(): string {
+        throw new Error('secret');
+      }
+
+      open(): string {
+        return this.secret();
+      }
+    }
+
+    // an intersection naming the private member does not make it public:
+    // TypeScript reduces the whole type to never, so widening is no way to it
+    type Widened = Guarded & { secret(): string };
+    const collapsed: [Widened] extends [never] ? true : false = true;
+
+    // only the types are pinned: the call is compiled but never run, since
+    // what the runtime makes of a map naming the member is not promised
+    const unreachable = () =>
+      // @ts-expect-error `secret` is private
+      tryWrap(new Guarded(), { secret: {} });
+    void unreachable;
+
+    expect(collapsed).toBe(true);
+    expect(() => new Guarded().open()).toThrow('secret');
+  });
+
+  it('should reach a protected member through an intersection that redeclares it', () => {
+    class Guarded {
+      protected secret(): string {
+        return 'open';
+      }
+    }
+
+    const wrapped = tryWrap(new Guarded() as Guarded & { secret(): string }, {
+      secret: {},
+    });
+
+    expect(wrapped.try.secret()).toBe('open');
+  });
+});
+
+/**
  * Classification is a runtime matter: a getter and a data property have the
  * same type, so the member map cannot exclude one. All three rejections are
  * pinned together because the messages differ by what the descriptor turned out

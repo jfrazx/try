@@ -31,7 +31,12 @@ import { upChain } from '../helpers';
  * itself, and `tryWrap` on the class covers those.
  *
  * A key the map cannot take is a compile error, a typo beside a real member
- * included, exactly as for `tryWrap`.
+ * included, exactly as for `tryWrap`. A member the instance type leaves out is
+ * reached by correcting the type, as {@link TryMembers} describes; widened at
+ * the call, it is the class that is widened, and its construct signature is
+ * the one the result is built from — take its parameters from the original,
+ * with `ConstructorParameters<typeof Original>`, and for an abstract class
+ * write it `abstract new`, or the result becomes constructible.
  *
  * @template C - the class being wrapped
  * @template M - the member map, which is what types `.try`

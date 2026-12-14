@@ -619,6 +619,129 @@ describe('tryClass and the types it hands back', () => {
   });
 });
 
+/**
+ * The member map takes the keys `InstanceType<C>` names. When a class's type
+ * leaves out a member its instances have, the type is corrected — merged into,
+ * or the class widened at the call — and the map and `.try` follow it. Issue
+ * #43.
+ */
+describe('tryClass and a member the type does not declare', () => {
+  // cspell:ignore recnnect
+  class Pool {
+    constructor(readonly size: number) {}
+
+    connect(): string {
+      return 'connected';
+    }
+  }
+
+  // what a hand-written `.d.ts` might leave out
+  Object.defineProperty(Pool.prototype, 'reconnect', {
+    value(this: Pool, delay: number): string {
+      throw new Error(`no route after ${delay}ms`);
+    },
+  });
+
+  type ActualPool = Pool & { reconnect(delay: number): string };
+
+  // the construct signature added is the one `tryClass` builds the result
+  // from, so its parameters come from the original rather than restated
+  type WidenedPool = typeof Pool &
+    (new (...args: ConstructorParameters<typeof Pool>) => ActualPool);
+
+  it('should refuse the member against the declared type', () => {
+    // @ts-expect-error `reconnect` is not declared on Pool
+    expect(() => tryClass(Pool, { reconnect: {} })).not.toThrow();
+  });
+
+  it('should reach the member through a class widened at the call', () => {
+    const SafePool = tryClass(Pool as WidenedPool, {
+      reconnect: { returnOnError: 'offline' },
+    });
+    const pool = new SafePool(2);
+
+    const result: string = pool.try.reconnect(100);
+
+    expect(result).toBe('offline');
+    expect(() => pool.reconnect(100)).toThrow('no route after 100ms');
+    expect(pool.size).toBe(2);
+  });
+
+  it('should still refuse a typo beside the widened member', () => {
+    expect(() =>
+      tryClass(Pool as WidenedPool, {
+        reconnect: {},
+        // @ts-expect-error `recnnect` is a typo
+        recnnect: {},
+      }),
+    ).toThrow(`Property 'recnnect' not supported`);
+  });
+
+  it('should reach a member merged into the class type, with no cast', () => {
+    // the form a `declare module` augmentation of a dependency takes: the type
+    // is corrected once, and every call site sees the member
+    class Merged {
+      connect(): string {
+        return 'connected';
+      }
+    }
+
+    interface Merged {
+      reconnect(delay: number): string;
+    }
+
+    Object.defineProperty(Merged.prototype, 'reconnect', {
+      value(delay: number): string {
+        throw new Error(`no route after ${delay}ms`);
+      },
+    });
+
+    const merged = new (tryClass(Merged, {
+      reconnect: { returnOnError: 'offline' },
+    }))();
+
+    const result: string = merged.try.reconnect(100);
+
+    expect(result).toBe('offline');
+  });
+
+  it('should keep a widened abstract class abstract when the signature is', () => {
+    abstract class Base {
+      connect(): string {
+        return 'connected';
+      }
+    }
+
+    Object.defineProperty(Base.prototype, 'reconnect', {
+      value(delay: number): string {
+        throw new Error(`no route after ${delay}ms`);
+      },
+    });
+
+    // a concrete `new` here would make the result constructible
+    type WidenedBase = typeof Base &
+      (abstract new (
+        ...args: ConstructorParameters<typeof Base>
+      ) => Base & { reconnect(delay: number): string });
+
+    const SafeBase = tryClass(Base as WidenedBase, {
+      reconnect: { returnOnError: 'offline' },
+    });
+
+    // compiled but never run: the type is what is pinned
+    const direct = () =>
+      // @ts-expect-error an abstract class cannot be constructed
+      new SafeBase();
+    void direct;
+
+    class Concrete extends SafeBase {}
+
+    const result: string = new Concrete().try.reconnect(100);
+
+    expect(result).toBe('offline');
+  });
+});
+
 describe('tryClass and the statics of the class it wraps', () => {
   class WithStatic {
     static readonly label = 'static';

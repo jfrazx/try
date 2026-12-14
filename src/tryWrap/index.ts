@@ -30,7 +30,9 @@ import {
  *
  * A key the map cannot take — one outside `keyof T`, or one of the names
  * {@link TryMembers} leaves out — is a compile error, a typo beside a real
- * member included.
+ * member included. A member the target's type leaves out is reached by
+ * correcting the type — an augmentation, or a target widened at the call — not
+ * by loosening the map; see {@link TryMembers}.
  *
  * @template T - the object being wrapped
  * @template M - the member map, which is what types `.try`

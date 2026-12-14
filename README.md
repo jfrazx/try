@@ -226,6 +226,47 @@ tryWrap({ config: 1 }, { config: {} });
 // Property 'config' holds a value that is not a function
 ```
 
+### Members the type leaves out
+
+The map takes only the members the target's type declares. When the type is
+wrong about what is there — a dependency whose `.d.ts` leaves a method out, an
+object typed as `object` — correct the type rather than loosening the map. The
+map and `.try` then follow the corrected type, and a typo is still an error.
+
+For a dependency, correct it once with a module augmentation, and every call
+site sees the member. The file has to be a module — the import is what makes
+it one — or the block replaces the package's typings rather than adding to
+them:
+
+```ts
+import type {} from 'some-sdk';
+
+declare module 'some-sdk' {
+  interface Client {
+    reconnect(delay: number): Promise<void>;
+  }
+}
+
+tryWrap(client, { reconnect: {} }).try.reconnect(100); // typed
+```
+
+For a single object, widen it at the call:
+
+```ts
+const parser = tryWrap(untyped as { parse(raw: string): unknown }, {
+  parse: { returnOnError: null },
+});
+
+parser.try.parse('nope'); // null
+```
+
+Neither reaches a TypeScript `private` member: an augmentation cannot redeclare
+it, and an intersection naming it reduces to `never`. A `protected` member is
+reachable only by the intersection, which redeclares it public
+(`target as Client & { reconnect(): void }`); an augmentation cannot, since
+every declaration of a member must share its visibility. The `private` boundary
+is deliberate.
+
 ### What it refuses
 
 Two cases are rejected as the wrapper is built rather than left to surface later:
@@ -242,8 +283,10 @@ neither can affect the other, precisely because nothing is written to the target
 
 ### Known limitations
 
-- `.try` covers the members of `T` the type knows about, so a member that exists
-  at runtime but not in the type cannot be named
+- A TypeScript `private` member cannot be named in the map, and a `protected`
+  one only through an intersection that redeclares it public. A member the type
+  merely leaves out can be named once the type is corrected — see
+  [Members the type leaves out](#members-the-type-leaves-out)
   ([#43](https://github.com/jfrazx/try/issues/43)).
 - A member whose name is already `in` the `.try` map — `toString`, `valueOf`,
   `constructor` — is shadowed by the map rather than caught, and a string-named
@@ -321,6 +364,24 @@ client.try.connect(); // null
 The member map, its options and the third argument work exactly as they do for
 `tryWrap`, and the map types `.try` the same way. Members are resolved off the
 class's prototype, so one declared on a base class works too.
+
+A member the class's type leaves out is reached as it is for `tryWrap`, by
+[correcting the type](#members-the-type-leaves-out). An augmentation of the
+class's interface needs nothing more. Widening at the call means widening the
+class, and the construct signature you add is the one the result is built
+from. Take its parameters from the original, so they cannot drift, and match
+its kind: for an abstract class, add `abstract new`, or the result can be
+constructed directly.
+
+```ts
+type Actual = ThirdPartyClient & { reconnect(delay: number): Promise<void> };
+type Args = ConstructorParameters<typeof ThirdPartyClient>;
+
+const Client = tryClass(
+  ThirdPartyClient as typeof ThirdPartyClient & (new (...args: Args) => Actual),
+  { reconnect: {} },
+);
+```
 
 What comes back is a new class standing in front of the original. `instanceof`
 still holds, but identity does not — `Client !== ThirdPartyClient` — so a
