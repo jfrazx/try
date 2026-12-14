@@ -322,6 +322,15 @@ export interface TryOptions extends SharedOptions {
  * then types every one of them, mapped or not — the annotation is all the
  * compiler has left to go on.
  *
+ * When `T` is wrong about what is there — a `.d.ts` that leaves a member out,
+ * an object typed as `object` — correct `T` rather than loosening the map: a
+ * module augmentation for a dependency, or a target widened at the call
+ * (`target as Client & { reconnect(): void }`). The map and `.try` follow the
+ * corrected type, and a typo stays an error. A looser map would let typos
+ * through again. TypeScript `private` and `protected` members stay out of
+ * reach, since neither form can make one public. See
+ * {@link https://github.com/jfrazx/try/issues/43 | issue #43}.
+ *
  * @template T - the object being wrapped
  *
  * @example
