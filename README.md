@@ -260,9 +260,12 @@ const parser = tryWrap(untyped as { parse(raw: string): unknown }, {
 parser.try.parse('nope'); // null
 ```
 
-Neither reaches a TypeScript `private` or `protected` member. An augmentation
-or an intersection cannot make one public — an intersection naming it reduces
-to `never` — and that boundary is deliberate.
+Neither reaches a TypeScript `private` member: an augmentation cannot redeclare
+it, and an intersection naming it reduces to `never`. A `protected` member is
+reachable only by the intersection, which redeclares it public
+(`target as Client & { reconnect(): void }`); an augmentation cannot, since
+every declaration of a member must share its visibility. The `private` boundary
+is deliberate.
 
 ### What it refuses
 
@@ -280,8 +283,9 @@ neither can affect the other, precisely because nothing is written to the target
 
 ### Known limitations
 
-- A TypeScript `private` or `protected` member cannot be named in the map. A
-  member the type merely leaves out can be, once the type is corrected — see
+- A TypeScript `private` member cannot be named in the map, and a `protected`
+  one only through an intersection that redeclares it public. A member the type
+  merely leaves out can be named once the type is corrected — see
   [Members the type leaves out](#members-the-type-leaves-out)
   ([#43](https://github.com/jfrazx/try/issues/43)).
 - A member whose name is already `in` the `.try` map — `toString`, `valueOf`,

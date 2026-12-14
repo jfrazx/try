@@ -403,6 +403,20 @@ describe('tryWrap and a member the type does not declare', () => {
     expect(collapsed).toBe(true);
     expect(() => new Guarded().open()).toThrow('secret');
   });
+
+  it('should reach a protected member through an intersection that redeclares it', () => {
+    class Guarded {
+      protected secret(): string {
+        return 'open';
+      }
+    }
+
+    const wrapped = tryWrap(new Guarded() as Guarded & { secret(): string }, {
+      secret: {},
+    });
+
+    expect(wrapped.try.secret()).toBe('open');
+  });
 });
 
 /**

@@ -327,8 +327,10 @@ export interface TryOptions extends SharedOptions {
  * module augmentation for a dependency, or a target widened at the call
  * (`target as Client & { reconnect(): void }`). The map and `.try` follow the
  * corrected type, and a typo stays an error. A looser map would let typos
- * through again. TypeScript `private` and `protected` members stay out of
- * reach, since neither form can make one public. See
+ * through again. A TypeScript `private` member stays out of reach: an
+ * augmentation cannot redeclare it and an intersection naming it reduces to
+ * `never`. A `protected` one is reachable only through the intersection, which
+ * redeclares it public. See
  * {@link https://github.com/jfrazx/try/issues/43 | issue #43}.
  *
  * @template T - the object being wrapped
