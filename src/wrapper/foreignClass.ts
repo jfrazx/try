@@ -42,12 +42,25 @@ export class ForeignClassWrapper<T extends Function> implements ProxyHandler<T> 
    * cannot be resolved against is refused without constructing anything.
    *
    * An instance a decorated class will equip is built and left bare.
+   *
+   * Whether the class being constructed is a subclass is settled by its
+   * prototype against the wrapped class's, the same comparison the managers are
+   * keyed by, so a `tryWrap` of the result used as the class is not mistaken for
+   * one. The wrapped class's is read now rather than kept, since a plain
+   * function's `prototype` can be reassigned after the wrap.
+   *
+   * A front built for a subclass keeps the proxy as `this` on a direct call:
+   * its private state is split across two objects, and swapping would trade
+   * one failing call for another. See
+   * {@link https://github.com/jfrazx/try/issues/78 | issue #78}.
    */
   construct(target: T, args: any[], newTarget: Function): object {
     const manager = this.managerFor(newTarget);
     const instance = Reflect.construct(target, args, newTarget);
 
-    return manager ? equip(instance, manager) : instance;
+    return manager
+      ? equip(instance, manager, newTarget.prototype === target.prototype)
+      : instance;
   }
 
   /**

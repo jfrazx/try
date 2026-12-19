@@ -294,22 +294,25 @@ neither can affect the other, precisely because nothing is written to the target
   ([#34](https://github.com/jfrazx/try/issues/34)). `tryWrap` refuses such a
   member outright rather than returning a plausible wrong answer; on a decorated
   class it stays as described.
-- A method that checks its receiver has to be called through `.try`. That is
-  every method of a builtin with internal slots — `Map`, `Set`, `Date`,
-  `Promise`, a typed array — and of any class using `#private` fields. Reading
-  or writing a property through the wrapper works, but a direct call fails on
-  the receiver, because `this` is the wrapper whatever the access handed back
-  ([#57](https://github.com/jfrazx/try/issues/57)):
+- A direct call runs against the target, so `map.get('a')`, a `#private` method
+  and `await` all work. A method read through the wrapper is a stand-in for the
+  original, though: `map.get !== Map.prototype.get`, while `constructor` is the
+  original, `map.constructor === Map`. A call made with another `this`, as in
+  `map.get.call(other, 'a')`, runs against that. A function a frozen target holds
+  as its own property comes back as it is, unswapped, because a proxy has to
+  report such a property's real value; methods on its prototype still swap:
 
   ```ts
   const map = tryWrap(new Map([['a', 1]]), { get: {} });
 
+  map.get('a'); // 1
   map.try.get('a'); // 1
   map.size; // 1
-  map.get('a'); // TypeError: called on incompatible receiver
+  map.set('b', 2) === map; // true — a method returning `this` hands back the wrapper
   ```
 
-  Hold the target itself for the calls that are meant to throw.
+  A `class` read through the wrapper comes back as the original, since there
+  is no call on it to swap.
 
 - A target behind a proxy is not seen through, and that includes a proxy in
   front of a wrapper, which is not taken for one. `.try` runs each member
@@ -320,19 +323,22 @@ neither can affect the other, precisely because nothing is written to the target
   const store = new Proxy(tryWrap(new Map([['a', 1]]), { get: {} }), {});
 
   store.try.get('a'); // 1
+  store.get('a'); // 1
   store.size; // 1
   ```
 
-- A member returning `this` returns the target, not the wrapper, so `.try` does
-  not chain on a fluent API:
+- A member returning `this` through `.try` returns the target, not the
+  wrapper, so `.try` does not chain on a fluent API. A direct call hands back
+  the wrapper:
 
   ```ts
   const map = tryWrap(new Map(), { set: {} });
 
   map.try.set('a', 1).try; // undefined — set returned the raw Map
+  map.set('a', 1).try.set('b', 2); // a direct call hands back the wrapper
   ```
 
-  Keep the wrapper in a variable and start each call from it.
+  Keep the wrapper in a variable and start each `.try` call from it.
 
 - What the wrapper covers is fixed when it is built. A member reassigned
   afterwards — a re-initialized SDK client, a `jest.spyOn`, a monkey patch —
@@ -468,12 +474,18 @@ As an instance is built:
 ### Known limitations of `tryClass`
 
 - A constructor that freezes or seals `this` leaves nothing to define `.try` on.
-  That instance is handed out behind the proxy `tryWrap` uses instead and has
-  its limitation: a direct call to a method that checks its receiver fails
-  ([#57](https://github.com/jfrazx/try/issues/57)). Through `.try`, it works —
-  except for a subclass's own `#private` field. `super()` hands the subclass
-  that proxy as `this`, so the field lands on the proxy, while `.try` runs
-  against the instance behind it and hands back the fallback
+  That instance is handed out behind the proxy `tryWrap` uses instead, and a
+  direct call on it still works there, `#private` methods included. A function
+  the instance holds as its own property, an arrow field or a bound method,
+  comes back as it is, unswapped. A method returning `this` hands back the
+  proxy. But `this` inside a member is the instance, which has no `.try`, so a
+  member that reads `this.try` throws, whether called directly or through
+  `.try`. The exception is an instance built for a subclass. `super()` hands
+  the subclass that proxy as `this`, so the subclass's own `#private` field
+  lands on the proxy while the base's lands on the instance behind it, and no
+  one receiver satisfies both. The subclass's field works on a direct call but not through
+  `.try`, which hands back the fallback, and the base's field works through
+  `.try` but not on a direct call
   ([#78](https://github.com/jfrazx/try/issues/78)).
 - A subclass declaring a class field named `try` cannot be constructed. The
   field is defined after `super()` has already defined `.try`, and throws a
