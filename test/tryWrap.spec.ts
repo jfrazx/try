@@ -933,28 +933,38 @@ describe('a read or write through a wrapped builtin', () => {
 });
 
 /**
- * Documents a limitation, not a guarantee — issue #57.
+ * A direct call runs against the target, so `map.get('a')` works where it
+ * threw on the receiver before — issue #57.
  *
- * Resolving the receiver to the raw target fixes `.try`, and an ordinary read
- * or write, and cannot fix a direct call: `wrapped.get('a')` is a method call
- * on the wrapper, so `this` is the wrapper whatever the access handed back. A
- * builtin rejects that, and nothing catches it here — a direct call is meant to
- * throw, so the throw arrives as designed, just with the wrong error in it.
+ * `this` inside a direct call is the wrapper, whatever the access handed back,
+ * and a builtin or a `#private` field rejects that. The raw-mode handler hands
+ * a function back behind a proxy whose call swaps the wrapper for the target.
+ * Only this handler can: the decorator's members need `this` to stay the proxy
+ * so that a call inside one is caught too, which is why that path is untouched.
  *
- * Reach a builtin's members through `.try`, or hold the target itself for the
- * calls that should throw.
+ * The swap is narrow on purpose. A receiver other than the wrapper is honoured,
+ * and a method returning `this` hands back the target, so chain off the wrapper
+ * rather than off a result.
  */
 describe('a direct call through a wrapped builtin', () => {
-  it('should fail on the receiver rather than run', () => {
+  it('should run a mapped method against the target', () => {
     const map = tryWrap(new Map([['a', 1]]), { get: {} });
 
-    expect(() => map.get('a')).toThrow(
-      'Method Map.prototype.get called on incompatible receiver',
-    );
+    expect(map.get('a')).toBe(1);
     expect(map.try.get('a')).toBe(1);
   });
 
-  it('should fail the same way on a class with private fields', () => {
+  it('should run an unmapped method against the target', () => {
+    expect(tryWrap(new Map([['a', 1]]), { get: {} }).has('a')).toBe(true);
+  });
+
+  it('should still throw what the original throws from a mapped member', () => {
+    const date = tryWrap(new Date(NaN), { toISOString: {} });
+
+    expect(() => date.toISOString()).toThrow(RangeError);
+  });
+
+  it('should run a method using #private fields', () => {
     class Sdk {
       #key = 'key';
 
@@ -965,8 +975,188 @@ describe('a direct call through a wrapped builtin', () => {
 
     const sdk = tryWrap(new Sdk(), { send: {} });
 
-    expect(() => sdk.send()).toThrow('Cannot read private member');
+    expect(sdk.send()).toBe('key');
     expect(sdk.try.send()).toBe('key');
+  });
+
+  it('should resolve await on a wrapped promise', async () => {
+    const promise = tryWrap(Promise.resolve(7), { then: {} } as any);
+
+    await expect(promise).resolves.toBe(7);
+    await expect(promise.then((value: number) => value + 1)).resolves.toBe(8);
+  });
+
+  it('should honour an explicit receiver', () => {
+    const map = tryWrap(new Map([['a', 1]]), { get: {} });
+
+    expect(map.get.call(new Map([['a', 9]]), 'a')).toBe(9);
+  });
+
+  it('should run a call made through a proxy in front of the wrapper against the target', () => {
+    const store = new Proxy(tryWrap(new Map([['a', 1]]), { get: {} }), {});
+
+    expect(store.get('a')).toBe(1);
+  });
+
+  it('should leave an object inheriting from the wrapper as the receiver', () => {
+    const heir = Object.create(tryWrap(new Map([['a', 1]]), { get: {} }));
+
+    expect(() => heir.get('a')).toThrow('incompatible receiver');
+  });
+
+  it('should hand back the same function on every read, keeping name and length', () => {
+    const map = tryWrap(new Map(), { get: {} });
+
+    expect(map.get).toBe(map.get);
+    expect(map.get).not.toBe(Map.prototype.get);
+    expect([map.get.name, map.get.length]).toEqual(['get', 1]);
+  });
+
+  it('should leave constructor as the original', () => {
+    expect(tryWrap(new Map(), { get: {} }).constructor).toBe(Map);
+  });
+
+  it('should iterate', () => {
+    expect([...tryWrap(new Map([['a', 1]]), { get: {} })]).toEqual([['a', 1]]);
+  });
+
+  /**
+   * A proxy's `get` has to report a non-writable, non-configurable own property
+   * as it is, so a frozen object's own function cannot be swapped.
+   */
+  it("should read a frozen object's own method as the original, mapped or not", () => {
+    const method = function () {
+      return 1;
+    };
+    const frozen = tryWrap(Object.freeze({ f: method, g: method }), { f: {} });
+
+    expect(frozen.f).toBe(method);
+    expect(frozen.g).toBe(method);
+    expect(frozen.f()).toBe(1);
+    expect(frozen.g()).toBe(1);
+  });
+
+  it('should still swap a prototype method of a frozen object', () => {
+    const map = tryWrap(Object.freeze(new Map([['a', 1]])), { get: {} });
+
+    expect(map.get('a')).toBe(1);
+  });
+
+  it('should read through a receiver that is not an object', () => {
+    const map = tryWrap(new Map([['a', 1]]), { get: {} });
+
+    expect(Reflect.get(map, 'get', 42)).toBe(Map.prototype.get);
+  });
+
+  /**
+   * Before the swap, `this` on a direct call was the wrapper, so a method
+   * returning `this` handed the wrapper back. The swap keeps that, so a fluent
+   * chain stays on the wrapper.
+   */
+  it('should hand back the wrapper from a method returning this', () => {
+    const map = tryWrap(new Map(), { get: {} });
+
+    expect(map.set('a', 1)).toBe(map);
+    expect(map.set('b', 2).try.get('b')).toBe(2);
+  });
+
+  it('should hand back the wrapper from a plain class method returning this', () => {
+    class Counter {
+      n = 0;
+
+      inc(): this {
+        this.n++;
+
+        return this;
+      }
+    }
+
+    const counter = tryWrap(new Counter(), { inc: {} });
+
+    expect(counter.inc()).toBe(counter);
+    expect(counter.inc().try.inc().n).toBe(3);
+  });
+
+  it('should hand back the proxy in front of the wrapper from a method returning this', () => {
+    const store = new Proxy(tryWrap(new Map(), { get: {} }), {});
+
+    expect(store.set('a', 1)).toBe(store);
+  });
+
+  /**
+   * A class cannot be called, so a stand-in would give it nothing, and would
+   * cost it `this` in its statics and `new.target` on construction.
+   */
+  it('should hand back a class read through the wrapper as the original', () => {
+    class Keyed {
+      static #n = 1;
+
+      static get(): number {
+        return this.#n;
+      }
+    }
+
+    const ns = tryWrap({ Keyed }, {});
+
+    expect(ns.Keyed).toBe(Keyed);
+    expect(ns.Keyed.get()).toBe(1);
+  });
+
+  it('should construct a plain constructor function read through the wrapper with itself as new.target', () => {
+    function Plain(this: object) {
+      if (new.target !== Plain) {
+        throw new TypeError('new.target');
+      }
+    }
+
+    const ns = tryWrap({ Plain }, {});
+
+    expect(new (ns.Plain as any)()).toBeInstanceOf(Plain);
+  });
+
+  it('should keep a subclass as new.target when extending a constructor read through the wrapper', () => {
+    function Plain(this: { seen?: unknown }) {
+      this.seen = new.target;
+    }
+
+    const Base = tryWrap({ Plain }, {}).Plain as any;
+
+    class Sub extends Base {}
+
+    expect(new Sub().seen).toBe(Sub);
+  });
+});
+
+/**
+ * A bound function has no `prototype`, so the original's `instanceof` answers
+ * through `Function.prototype[Symbol.hasInstance]`, a method that checks its
+ * receiver. Read through the wrapper that call used to fail — issue #86.
+ */
+describe('instanceof against a tryWrap wrapper', () => {
+  it('should answer for a bound function as the original does', () => {
+    function F() {}
+
+    const B = F.bind(null);
+    const x = new (B as any)();
+
+    expect(x instanceof (tryWrap(B, {}) as any)).toBe(x instanceof B);
+  });
+
+  it("should keep a class's own static Symbol.hasInstance", () => {
+    class H {
+      static [Symbol.hasInstance](value: unknown) {
+        return value === 42;
+      }
+    }
+
+    expect((42 as any) instanceof (tryWrap(H, {}) as any)).toBe(true);
+    expect({} instanceof (tryWrap(H, {}) as any)).toBe(false);
+  });
+
+  it('should leave an unbound class as it is', () => {
+    class C {}
+
+    expect(new C() instanceof (tryWrap(C, {}) as any)).toBe(true);
   });
 });
 
