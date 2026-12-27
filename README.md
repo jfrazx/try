@@ -337,7 +337,10 @@ neither can affect the other, precisely because nothing is written to the target
 - What the wrapper covers is fixed when it is built. A member reassigned
   afterwards — a re-initialized SDK client, a `jest.spyOn`, a monkey patch —
   leaves `.try` running the implementation that was there at wrap time while a
-  direct call runs the new one. A `try` or `getTryManager` the target gains
+  direct call runs the new one. A getter that caches its result as an own data
+  property is an exception. Subsequent `.try` reads use that value, including
+  `undefined`, and still catch rejected promises.
+  A `try` or `getTryManager` the target gains
   afterwards is shadowed with nothing said, since the wrapper can only refuse
   names the target already had. Wrap again after mutating the target.
 

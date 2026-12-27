@@ -17,6 +17,19 @@ export class AccessorCatcher<
   }
 
   prepareRun(receiver: T): TryCatchPrepare<T, K> {
+    // A lazy getter can replace itself with an own data property. Check the
+    // receiver on each read, including when the cached value is undefined.
+    // Reading the member itself here could re-enter the @Catch wrapper.
+    try {
+      const own = Object.getOwnPropertyDescriptor(receiver, this.property);
+
+      if (own && Object.hasOwn(own, 'value')) {
+        return this.catchReturn(own.value, []);
+      }
+    } catch (error) {
+      return this.onError(error as Error, []);
+    }
+
     return this.catchError(receiver);
   }
 }

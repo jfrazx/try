@@ -61,7 +61,7 @@ export abstract class ErrorCatcher<
    * `undefined` or `null` belongs to something else, and the caller is owed
    * what the member returned rather than nothing.
    */
-  private catchReturn(returnValue: any, args: any[]): any {
+  protected catchReturn(returnValue: any, args: any[]): any {
     const attach = returnValue?.catch;
 
     if (!isFunction(attach)) {
