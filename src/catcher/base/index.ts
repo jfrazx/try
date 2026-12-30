@@ -1,5 +1,6 @@
 import type { CatchError, TryCatchBinding, TryCatchPrepare } from '../interfaces';
 import type { OptionsContainer } from '../../options';
+import { copyMetadata, copyOwnProperties } from '../../metadata';
 import { isFunction } from '../../helpers';
 
 /** Runs a decorated member inside try/catch and applies the resolved options to whatever it throws or returns. */
@@ -123,14 +124,21 @@ export abstract class ErrorCatcher<
   }
 
   /**
-   * Gives the wrapper the original's `name` and `length`.
+   * Gives the wrapper the original's `name` and `length`, and what other
+   * decorators stored on it.
    *
    * A rest-parameter function reports an arity of zero and no name, and the
    * wrapper stands in for the original everywhere the prototype is read — so
    * without this, decorating a member silently rewrites what anything
    * introspecting it sees.
+   *
+   * A decorator below this one stored its metadata and plain properties on the
+   * original, and nothing reads the original once it is replaced.
    */
   private impersonate(binding: TryCatchBinding<T, K>): TryCatchBinding<T, K> {
+    copyMetadata(this.original, binding);
+    copyOwnProperties(this.original, binding);
+
     return Object.defineProperties(binding, {
       name: { value: this.original.name, configurable: true },
       length: { value: this.original.length, configurable: true },
