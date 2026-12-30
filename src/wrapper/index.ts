@@ -41,6 +41,18 @@ export class TryClassWrapper<
    */
   private static constructing: Function[] = [];
 
+  /**
+   * What the `tryClass` trap built bare during each construction in
+   * {@link TryClassWrapper.constructing}, kept in step with it, and how to equip
+   * each once the construction is over.
+   *
+   * A frame holds `undefined` until something is deferred into it, so an
+   * ordinary decorated construction allocates nothing for this.
+   */
+  private static deferred: (
+    { instance: object; equip: () => void }[] | undefined
+  )[] = [];
+
   private readonly manager: TryManager<T, K>;
 
   /**
@@ -72,16 +84,52 @@ export class TryClassWrapper<
     TryClassWrapper.managerMap.set(target, this.manager);
   }
 
+  /**
+   * Builds the instance and hands it out behind the decorator's proxy, then
+   * equips whatever the `tryClass` trap built bare along the way.
+   *
+   * The trap cannot tell the instance `super()` builds, which this wraps, from
+   * one the constructor builds for the same `new.target` before it. It builds
+   * both bare and records them in order, and once the construction returns,
+   * what was recorded before the object the constructor handed back is
+   * equipped here.
+   *
+   * Only what came before. A constructor that returns `this` hands back the
+   * instance `super()` built, so everything recorded ahead of it was built
+   * before `super()`. Anything after it, or everything when the constructor
+   * handed back an object the trap never recorded (a proxy of `this`, a cached
+   * instance), may be the instance `super()` built and the constructor threw
+   * away. Equipping that would define both names on it, where a proxy of it
+   * shows them. Those stay bare. The one corner this still gets wrong is a
+   * constructor returning an object it built for `new.target` after
+   * `super()`: the discarded `this` is recorded ahead of it and is equipped,
+   * though nothing hands it out.
+   *
+   * Nothing is equipped when the constructor throws, so the object it built
+   * stays bare along with the instance that never came out.
+   */
   construct(target: T, args: any[], newTarget: Function): T {
     TryClassWrapper.constructing.push(newTarget);
+    TryClassWrapper.deferred.push(undefined);
 
     try {
-      return TryHandler.wrap<T, K>(
-        Reflect.construct(target, args, newTarget),
-        this.manager,
-      );
+      const built = Reflect.construct(target, args, newTarget);
+      const deferred = TryClassWrapper.deferred[TryClassWrapper.deferred.length - 1];
+
+      // Guarded rather than defaulted to [], which would allocate an array on
+      // every construction that deferred nothing.
+      if (deferred) {
+        const end = deferred.findIndex(({ instance }) => instance === built);
+
+        for (let i = 0; i < end; i++) {
+          deferred[i].equip();
+        }
+      }
+
+      return TryHandler.wrap<T, K>(built, this.manager);
     } finally {
       TryClassWrapper.constructing.pop();
+      TryClassWrapper.deferred.pop();
     }
   }
 
@@ -207,7 +255,8 @@ export class TryClassWrapper<
 
   /**
    * Whether a decorated class is building an instance for this class right
-   * now, and so will equip what it builds itself.
+   * now, so that an instance built here is built bare and handed to it, to
+   * wrap or to equip afterwards.
    *
    * Asked by the `tryClass` trap a decorated subclass constructs through. It is
    * the trap's own question — will anything above me equip this instance? —
@@ -215,10 +264,31 @@ export class TryClassWrapper<
    * cannot tell a decorated class the construction runs through from one it
    * merely names as `newTarget`.
    *
+   * A yes does not mean the instance goes unequipped: the trap cannot know
+   * whether it is the instance `super()` builds, so it builds bare and records
+   * it with {@link TryClassWrapper.defer}, and the decorator equips what was
+   * recorded before the object it wraps.
+   *
    * @param newTarget - the class the trap is constructing for
    */
   static isConstructing(newTarget: Function): boolean {
     return this.constructing[this.constructing.length - 1] === newTarget;
+  }
+
+  /**
+   * Records an instance the `tryClass` trap built bare in the innermost
+   * decorated construction, with how to equip it.
+   *
+   * Only called while {@link TryClassWrapper.isConstructing} holds, so there is
+   * a frame to record into. The list is created on first use.
+   *
+   * @param instance - the instance built bare
+   * @param equip - equips it, run if it was recorded before what the construction wraps
+   */
+  static defer(instance: object, equip: () => void): void {
+    const frame = this.deferred.length - 1;
+
+    (this.deferred[frame] ??= []).push({ instance, equip });
   }
 
   static registerDecorator<T extends Function>(

@@ -38,10 +38,30 @@ export class ForeignClassWrapper<T extends Function> implements ProxyHandler<T> 
    * Builds the instance and equips it with the manager for the class actually
    * being constructed.
    *
-   * The manager is settled before the constructor runs, so a subclass the map
-   * cannot be resolved against is refused without constructing anything.
+   * Outside a decorated construction, the manager is settled before the
+   * constructor runs, so a subclass the map cannot be resolved against is
+   * refused without constructing anything.
    *
-   * An instance a decorated class will equip is built and left bare.
+   * While a decorated class is building an instance for `newTarget`, this
+   * cannot know whether the instance is the one `super()` builds, which the
+   * decorator equips itself, or one the constructor built before it. It builds
+   * the instance bare and hands it to the decorator's construction to equip
+   * if it turns out to be the latter. Whether one is constructing is asked of
+   * what is running, not read off the chain: the decorator may stand anywhere
+   * between `newTarget` and this proxy, and a class merely named as `newTarget`
+   * through `Reflect.construct` runs no trap but this one.
+   *
+   * The manager is resolved only once the decorator's construction returns,
+   * not here, and only for an instance left over. A subclass the map cannot be
+   * resolved against, which the decorator accepts (one overriding a mapped
+   * member with `@CatchError`, say), still constructs: an instance that cannot
+   * be equipped is left bare rather than failing a construction whose
+   * constructor has already run. The resolved manager answers for what
+   * `tryClass` mapped and not the decorator's `@Try` members, as it would
+   * without the decorator.
+   *
+   * A locked instance goes behind the raw-mode proxy as everywhere else, and
+   * the reference the constructor kept stays bare.
    *
    * Whether the class being constructed is a subclass is settled by its
    * prototype against the wrapped class's, the same comparison the managers are
@@ -55,18 +75,31 @@ export class ForeignClassWrapper<T extends Function> implements ProxyHandler<T> 
    * {@link https://github.com/jfrazx/try/issues/78 | issue #78}.
    */
   construct(target: T, args: any[], newTarget: Function): object {
-    const manager = this.managerFor(newTarget);
-    const instance = Reflect.construct(target, args, newTarget);
+    const swapCalls = newTarget.prototype === target.prototype;
 
-    return manager
-      ? equip(instance, manager, newTarget.prototype === target.prototype)
-      : instance;
+    if (TryClassWrapper.isConstructing(newTarget)) {
+      const instance = Reflect.construct(target, args, newTarget);
+
+      TryClassWrapper.defer(instance, () => {
+        try {
+          void equip(instance, this.resolve(newTarget), swapCalls);
+        } catch {
+          // Left bare, as it was before deferred equipping: the decorator
+          // accepted this subclass, and the constructor has already run.
+        }
+      });
+
+      return instance;
+    }
+
+    const manager = this.resolve(newTarget);
+
+    return equip(Reflect.construct(target, args, newTarget), manager, swapCalls);
   }
 
   /**
    * The manager for the class being constructed, resolved against its own
-   * prototype the first time it is constructed — or nothing, when a class
-   * decorated with `@TryCatch` is building the instance through this proxy.
+   * prototype the first time it is constructed.
    *
    * A subclass has to be resolved for itself. A catcher keeps the member it
    * was built around, so a subclass sharing the base's manager would have
@@ -79,27 +112,10 @@ export class ForeignClassWrapper<T extends Function> implements ProxyHandler<T> 
    * both read the same `prototype`, which is why the class's own manager is
    * filed as the proxy is built.
    *
-   * A decorated class constructing through this proxy equips the instance
-   * itself: its trap resumes once this one returns and hands the instance out
-   * behind the decorator's proxy, whose `.try` already answers for what was
-   * mapped here, since the decorator adopts it as it would a decorated base's.
-   * Equipping it here as well would resolve the map a second time for nothing
-   * and leave a `.try` nobody can reach on the instance behind that proxy.
-   *
-   * Whether one is constructing is asked of what is running, not read off the
-   * chain. The decorator may stand anywhere between `newTarget` and this proxy
-   * — an undecorated class extending it constructs through its trap all the
-   * same — and a class merely named as `newTarget` through `Reflect.construct`
-   * runs no trap but this one, which then has to equip the instance itself.
-   *
    * @throws if the subclass has no prototype, declares `try` or
    * `getTryManager`, or the map cannot be resolved against its prototype
    */
-  private managerFor(newTarget: Function): TryManager<any, any> | undefined {
-    if (TryClassWrapper.isConstructing(newTarget)) {
-      return undefined;
-    }
-
+  private resolve(newTarget: Function): TryManager<any, any> {
     return this.managers.get(newTarget.prototype) ?? this.file(newTarget);
   }
 

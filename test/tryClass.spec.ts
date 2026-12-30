@@ -1205,12 +1205,7 @@ describe('tryClass and a subclass decorated with @TryCatch', () => {
     expect((new Sub('h') as any).try.send()).toBeNull();
   });
 
-  /**
-   * Pinned rather than wanted. Built under the decorator's `new.target`, the
-   * object is taken for the one `super()` builds and left for the decorator,
-   * which wraps only what `super()` returned — tracked in issue #77.
-   */
-  it('should leave bare an object built for new.target before super()', () => {
+  it('should equip an object built for new.target before super()', () => {
     const Wrapped = Base();
     let saved: any;
 
@@ -1227,7 +1222,273 @@ describe('tryClass and a subclass decorated with @TryCatch', () => {
 
     expect(sub.try.connect()).toBeNull();
     expect(saved).toBeInstanceOf(Sub);
+    expect(saved.try.connect()).toBeNull();
+    expect(saved.getTryManager()).not.toBe(sub.getTryManager());
+    // tryClass's map only, as without the decorator
+    expect(saved.getTryManager()).toBe(
+      (Reflect.construct(Wrapped, ['x'], Sub) as any).getTryManager(),
+    );
+    expect(Object.getOwnPropertyNames(sub)).toEqual(['host']);
+  });
+
+  it('should equip two objects built before super()', () => {
+    const Wrapped = Base();
+    const saved: any[] = [];
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        saved.push(Reflect.construct(Wrapped, [host], new.target));
+        saved.push(Reflect.construct(Wrapped, [host], new.target));
+
+        super(host);
+      }
+    }
+
+    void new Sub('h');
+
+    expect(saved).toHaveLength(2);
+    expect(saved[0].try.connect()).toBeNull();
+    expect(saved[1].try.connect()).toBeNull();
+    expect(saved[0]).not.toBe(saved[1]);
+  });
+
+  it("should equip a nested construction's leftovers in that construction only", () => {
+    const Wrapped = Base();
+    let outer: any;
+    let inner: any;
+    let innerSaved: any;
+    let innerEquippedEarly: boolean | undefined;
+    let outerEquippedEarly: boolean | undefined;
+
+    @TryCatch()
+    class Other extends Wrapped {
+      @Try()
+      own(): string {
+        throw new Error('own');
+      }
+
+      constructor(host: string) {
+        innerSaved = Reflect.construct(Wrapped, [host], new.target);
+
+        super(host);
+      }
+    }
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        outer = Reflect.construct(Wrapped, [host], new.target);
+        inner = new Other('i');
+        // the inner construction equipped its own leftovers before it returned,
+        // and left this one's to the outer construction
+        innerEquippedEarly = Object.getOwnPropertyNames(innerSaved).includes('try');
+        outerEquippedEarly = Object.getOwnPropertyNames(outer).includes('try');
+
+        super(host);
+      }
+    }
+
+    void new Sub('h');
+
+    expect(innerEquippedEarly).toBe(true);
+    expect(outerEquippedEarly).toBe(false);
+    expect(outer.try.connect()).toBeNull();
+    expect(innerSaved.try.connect()).toBeNull();
+    expect(inner.try.connect()).toBeNull();
+    // the nested construction's own decorator equipped it, members included
+    expect(inner.try.own()).toBeNull();
+    expect(inner.getTryManager()).toBe(new Other('x').getTryManager());
+    expect(outer.getTryManager()).not.toBe(inner.getTryManager());
+  });
+
+  it('should unwind when the constructor throws after deferring', () => {
+    const Wrapped = Base();
+    let saved: any;
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        saved = Reflect.construct(Wrapped, [host], new.target);
+
+        super(host);
+
+        throw new Error('constructor failed');
+      }
+    }
+
+    expect(() => new Sub('h')).toThrow('constructor failed');
     expect(saved.try).toBeUndefined();
+    expect(
+      Object.getOwnPropertyNames(Reflect.construct(Wrapped, ['h'], Sub)),
+    ).toContain('try');
+  });
+
+  /**
+   * Pinned rather than wanted. An object built for new.target after super()
+   * is recorded after the instance super() built, and the two cannot be told
+   * apart, so the discarded one is taken for an object built before it.
+   */
+  it('should wrap what the constructor returns when it builds it after super()', () => {
+    const Wrapped = Base();
+
+    const discarded: any[] = [];
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        super(host);
+
+        discarded.push(this);
+
+        return Reflect.construct(Wrapped, [host], new.target);
+      }
+    }
+
+    const sub = new Sub('h') as any;
+
+    expect(sub.try.connect()).toBeNull();
+    expect(Object.getOwnPropertyNames(sub)).toEqual(['host']);
+    // equipped, though nothing hands it out
+    expect(Object.getOwnPropertyNames(discarded[0])).toContain('try');
+    expect(sub.getTryManager()).toBe(new Sub('x').getTryManager());
+  });
+
+  it('should leave the instance super() built bare when the constructor returns a proxy of it', () => {
+    @TryCatch()
+    class Sub extends Base() {
+      constructor(host: string) {
+        super(host);
+
+        return new Proxy(this, {});
+      }
+    }
+
+    const sub = new Sub('h') as any;
+
+    expect(sub.try.connect()).toBeNull();
+    expect(Object.getOwnPropertyNames(sub)).toEqual(['host']);
+  });
+
+  it('should leave the instance super() built bare when the constructor returns a cached one', () => {
+    const cache: object[] = [];
+    const Wrapped = tryClass(Client, { connect: {} });
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      @CatchError({ returnOnError: 'caught' })
+      override connect(): string {
+        throw new Error('sub');
+      }
+
+      constructor(host: string) {
+        super(host);
+
+        if (cache.length) {
+          return cache[0] as Sub;
+        }
+
+        cache.push(this);
+      }
+    }
+
+    const first = new Sub('a') as any;
+    const second = new Sub('b') as any;
+
+    expect(first.connect()).toBe('caught');
+    expect(second.connect()).toBe('caught');
+  });
+
+  it('should leave the instance super() built bare when the constructor returns the saved object', () => {
+    const Wrapped = Base();
+    const discarded: any[] = [];
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        const saved = Reflect.construct(Wrapped, [host], new.target);
+
+        super(host);
+
+        discarded.push(this);
+
+        return saved;
+      }
+    }
+
+    const sub = new Sub('h') as any;
+
+    expect(sub.try.connect()).toBeNull();
+    expect(Object.getOwnPropertyNames(discarded[0])).toEqual(['host']);
+  });
+
+  /**
+   * The limit, not a bug. A locked object has nothing to define `.try` on, so
+   * it is equipped behind a front, and the front is returned to nobody: the
+   * constructor kept the bare reference.
+   */
+  it('should leave a locked saved object bare', () => {
+    const Wrapped = tryClass(
+      class extends Client {
+        constructor(host: string) {
+          super(host);
+
+          Object.freeze(this);
+        }
+      },
+      { connect: {} },
+    );
+    let saved: any;
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        saved = Reflect.construct(Wrapped, [host], new.target);
+
+        super(host);
+      }
+    }
+
+    const sub = new Sub('h') as any;
+
+    expect(sub.try.connect()).toBeNull();
+    expect(saved).toBeInstanceOf(Sub);
+    expect(saved.try).toBeUndefined();
+  });
+
+  it('should construct a subclass the map cannot be resolved against when nothing is left over', () => {
+    const Wrapped = Base();
+
+    @TryCatch()
+    class Sub extends Wrapped {}
+
+    Object.defineProperty(Sub.prototype, 'connect', { value: 1 });
+
+    expect(() => new Sub('h')).not.toThrow();
+  });
+
+  it('should leave bare an object built before super() that the map cannot be resolved against', () => {
+    const Wrapped = Base();
+    const saved: any[] = [];
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        saved.push(Reflect.construct(Wrapped, [host], new.target));
+        saved.push(Reflect.construct(Wrapped, [host], new.target));
+
+        super(host);
+      }
+    }
+
+    Object.defineProperty(Sub.prototype, 'connect', { value: 1 });
+
+    const sub = new Sub('h') as any;
+
+    expect(sub.try.url).toBe('https://h');
+    expect(saved).toHaveLength(2);
+    expect(saved[0].try).toBeUndefined();
+    expect(saved[1].try).toBeUndefined();
   });
 
   it('should leave the base wrap equipping its own instances', () => {

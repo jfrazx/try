@@ -473,7 +473,10 @@ As an instance is built:
   behind it could never be reached.
 - **a subclass declaring either name, or one the map cannot be resolved
   against** — an override that is a plain value, say. It is refused the first
-  time that subclass is constructed, before the original constructor runs.
+  time that subclass is constructed, before the original constructor runs. A
+  `@TryCatch` subclass is not refused: the decorator equips what `super()`
+  builds, and an object its constructor builds before `super()` is left
+  without `.try`.
 
 ### Known limitations of `tryClass`
 
@@ -490,7 +493,15 @@ As an instance is built:
   one receiver satisfies both. The subclass's field works on a direct call but not through
   `.try`, which hands back the fallback, and the base's field works through
   `.try` but not on a direct call
-  ([#78](https://github.com/jfrazx/try/issues/78)).
+  ([#78](https://github.com/jfrazx/try/issues/78)). An object a
+  `@TryCatch` subclass builds before `super()` against such a base stays bare
+  in the reference the constructor kept.
+- A `@TryCatch` subclass that builds an object with its own `new.target` before
+  `super()` (`Reflect.construct(Base, args, new.target)`) has `.try` defined on
+  it only when the constructor returns `this` or that object. When it returns
+  anything else, such as a proxy of `this` or a cached instance, nothing
+  built along the way is equipped, since the library cannot tell which one
+  `super()` built.
 - A subclass declaring a class field named `try` cannot be constructed. The
   field is defined after `super()` has already defined `.try`, and throws a
   `TypeError`.
@@ -507,13 +518,6 @@ As an instance is built:
   decorator's proxy, which is `this` on every call. A method reading a
   `#private` field throws on a direct call, and through `.try` hands back the
   fallback — as under `@TryCatch` on any class declaring one.
-- A subclass decorated with `@TryCatch` whose constructor builds a second
-  object with its own `new.target` before `super()` —
-  `Reflect.construct(Base, args, new.target)` — leaves that object without
-  `.try`. It is taken for the instance the decorator will equip, and the
-  decorator equips only what `super()` returns
-  ([#77](https://github.com/jfrazx/try/issues/77)). The instance itself is
-  unaffected.
 - The result's type is built from the original's constructor parameters and
   instance type, so an overloaded constructor keeps only its last overload and
   a generic class loses its type parameters. Fix the parameters before
