@@ -13,10 +13,6 @@ export class ReflectRule<
   }
 
   handle(): T[K] {
-    return Reflect.get(
-      this.target,
-      this.property,
-      this.handler.forwarded(this.target, this.receiver),
-    ) as T[K];
+    return this.handler.read(this.target, this.property, this.receiver) as T[K];
   }
 }

@@ -62,19 +62,27 @@ const fronts = new WeakMap<object, WeakMap<TryManager<any, any>, object>>();
  * not checked again: a definition that took only the first name leaves that
  * name declared, and a second look would refuse it as the class's own.
  *
- * Ordinary access through that proxy still reaches the real instance, but a
- * direct call is made with the proxy as `this` — so a `#private` method on
- * such an instance throws, as it does through `tryWrap`. See
+ * Ordinary access through that proxy reaches the real instance, and so does a
+ * direct call: a method read through the proxy runs with the instance as
+ * `this`, so a `#private` method works as it does through `tryWrap`. A function
+ * the frozen instance holds as its own property, an arrow field or a bound
+ * method, comes back as it is, unswapped, since a proxy has to report such a
+ * property's real value; prototype methods still swap. See
  * {@link https://github.com/jfrazx/try/issues/57 | issue #57}.
  *
- * A subclass constructing such an instance gets the proxy back from `super()`
- * as its `this`, so its own `#private` fields land on the proxy, while `.try`
- * runs against the instance behind it. A member reading one hands back the
- * fallback through `.try`. See
+ * The exception is an instance built for a subclass, which `swapCalls` leaves
+ * with the proxy as `this`. `super()` hands the subclass that proxy, so its own
+ * `#private` fields land on the proxy while the base's land on the instance
+ * behind it, and `.try` runs against that instance. A member reading the
+ * subclass's field hands back the fallback through `.try`; swapping a direct
+ * call would only move the failure to the base's fields, since no one receiver
+ * satisfies both. See
  * {@link https://github.com/jfrazx/try/issues/78 | issue #78}.
  *
  * @param instance - the object the constructor handed back
  * @param manager - the manager whose catchers the map exposes
+ * @param swapCalls - whether a direct call on the proxy runs against the
+ * instance; false for one built for a subclass
  * @returns the same instance, now carrying both names, or a proxy in front of
  * one that cannot take them
  * @throws if the instance is a wrapper, or declares either name itself, which
@@ -83,6 +91,7 @@ const fronts = new WeakMap<object, WeakMap<TryManager<any, any>, object>>();
 export const equip = <T extends object, K extends keyof T>(
   instance: T,
   manager: TryManager<T, K>,
+  swapCalls = true,
 ): Tryable<T, K> => {
   const installed = equippedWith.get(instance);
 
@@ -91,14 +100,14 @@ export const equip = <T extends object, K extends keyof T>(
   }
 
   if (installed || fronts.has(instance)) {
-    return front(instance, manager);
+    return front(instance, manager, swapCalls);
   }
 
   rejectWrapped(instance);
   rejectReservedNames('tryClass', instance);
 
   if (!define(instance, manager)) {
-    return front(instance, manager);
+    return front(instance, manager, swapCalls);
   }
 
   equippedWith.set(instance, manager);
@@ -133,13 +142,19 @@ const define = <T extends object, K extends keyof T>(
 /**
  * The raw-mode proxy an instance is handed out behind for this manager, built
  * the first time and the same one every time after.
+ *
+ * `swapCalls` is fixed by the first build. A manager belongs to one prototype,
+ * and whether an instance was built for a subclass is a property of that
+ * prototype, so every call for the same manager passes the same value.
  */
 const front = <T extends object, K extends keyof T>(
   instance: T,
   manager: TryManager<T, K>,
+  swapCalls: boolean,
 ): Tryable<T, K> => {
   const byManager = fronts.get(instance) ?? new WeakMap();
-  const proxy = byManager.get(manager) ?? TryHandler.wrap(instance, manager, 'raw');
+  const proxy =
+    byManager.get(manager) ?? TryHandler.wrap(instance, manager, 'raw', swapCalls);
 
   fronts.set(instance, byManager.set(manager, proxy));
 

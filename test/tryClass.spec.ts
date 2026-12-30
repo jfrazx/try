@@ -242,9 +242,11 @@ describe('tryClass and an instance its constructor locks', () => {
   });
 
   /**
-   * Pinned rather than wanted. `super()` hands the subclass the proxy as
-   * `this`, so its `#private` field lands there, and `.try` runs against the
-   * instance behind it — tracked in issue #78.
+   * A deliberate boundary, not an oversight — issue #78. `super()` hands the
+   * subclass the proxy as `this`, so its `#private` field lands there, while the
+   * base's lands on the instance behind it. No single receiver satisfies both,
+   * so an instance built for a subclass keeps the proxy as `this` and `.try`
+   * keeps running against the instance.
    */
   it("should hand back the fallback for a subclass's own #private field", () => {
     let caught: unknown;
@@ -275,14 +277,102 @@ describe('tryClass and an instance its constructor locks', () => {
   });
 
   /**
-   * Pinned rather than wanted. The proxy is `this` on a direct call, which a
-   * `#private` field rejects — the same limitation `tryWrap` has, tracked in
-   * issue #57.
+   * An own function on a frozen instance is read back as it is, since a proxy's
+   * `get` has to report a non-writable, non-configurable property unchanged.
    */
-  it('should fail a direct call against a #private field', () => {
+  it('should read and call an arrow field and a bound method on a frozen instance', () => {
+    class Handlers {
+      readonly arrow = () => 'arrow';
+      readonly bound: () => string;
+
+      constructor() {
+        this.bound = this.handle.bind(this);
+        Object.freeze(this);
+      }
+
+      handle(): string {
+        return 'bound';
+      }
+    }
+
+    const handlers = new (tryClass(Handlers, { handle: {} }))();
+
+    expect(handlers.arrow()).toBe('arrow');
+    expect(handlers.bound()).toBe('bound');
+    expect(handlers.handle()).toBe('bound');
+  });
+
+  /**
+   * The front swaps the proxy for the instance on a direct call, so a
+   * `#private` field is reached as it is on an instance that was never locked —
+   * issue #57. The one exception is an instance built for a subclass, below.
+   */
+  it('should run a direct call against a #private field', () => {
     const locked = new (tryClass(Frozen, { send: {} }))('h');
 
-    expect(() => locked.send()).toThrow(TypeError);
+    expect(locked.send()).toBe('key');
+  });
+
+  it('should hand back the front from a method returning this', () => {
+    class Fluent {
+      constructor() {
+        Object.freeze(this);
+      }
+
+      risky(): string {
+        throw new Error('risky');
+      }
+
+      self(): this {
+        return this;
+      }
+    }
+
+    const fluent = new (tryClass(Fluent, { risky: {} }))();
+
+    expect(fluent.self()).toBe(fluent);
+    expect(fluent.self().try.risky()).toBeNull();
+  });
+
+  /**
+   * A deliberate boundary. The swap that lets a direct call reach a `#private`
+   * field makes `this` the frozen instance, which has no `.try` because none
+   * could be defined on it. No one receiver serves both; `#private` won.
+   */
+  it('should leave this.try inside a member called directly unreachable', () => {
+    class Inner {
+      constructor() {
+        Object.freeze(this);
+      }
+
+      risky(): string {
+        throw new Error('risky');
+      }
+
+      safe(): unknown {
+        return (this as any).try.risky();
+      }
+    }
+
+    const inner = new (tryClass(Inner, { risky: {} }))();
+
+    expect(() => inner.safe()).toThrow(TypeError);
+  });
+
+  it("should leave a subclass's direct call against a base #private field failing, as before", () => {
+    class Sub extends tryClass(Frozen, { send: {} }) {}
+
+    expect(() => new Sub('h').send()).toThrow(TypeError);
+  });
+
+  /**
+   * Reads the same prototype as the class it wraps, so it is not a subclass and
+   * the swap applies.
+   */
+  it('should swap for a tryWrap of the result used as the class', () => {
+    const Wrapped = tryWrap(tryClass(Frozen, { send: {} }), {});
+
+    expect(new Wrapped('h').send()).toBe('key');
   });
 });
 

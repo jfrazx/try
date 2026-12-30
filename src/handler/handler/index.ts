@@ -67,6 +67,14 @@ export class TryHandler<
   }
 
   /**
+   * An ordinary read of a property, forwarded to the target with the receiver
+   * {@link TryHandler.forwarded} settles. Here the value comes back as it is.
+   */
+  read(target: T, property: string | symbol, receiver: T): unknown {
+    return Reflect.get(target, property, this.forwarded(target, receiver));
+  }
+
+  /**
    * The receiver an ordinary read is forwarded with, for anything the wrapper
    * does not answer itself: here, the receiver as it arrived, which is what a
    * proxy with no traps would forward.
@@ -88,9 +96,12 @@ export class TryHandler<
     instance: T,
     manager: TryManager<T, K>,
     receiverMode: TryReceiver = 'proxy',
+    swapCalls = true,
   ): Tryable<T, K> {
     const handler =
-      receiverMode === 'raw' ? new RawTryHandler(manager) : new TryHandler(manager);
+      receiverMode === 'raw'
+        ? new RawTryHandler(manager, swapCalls)
+        : new TryHandler(manager);
     const wrapper = new Proxy(instance, handler) as Tryable<T, K>;
 
     handler.wrapper = wrapper;
@@ -114,6 +125,105 @@ export class TryHandler<
  * measured at about five times the cost of an untrapped write.
  */
 class RawTryHandler<T extends object, K extends keyof T> extends TryHandler<T, K> {
+  /**
+   * The stand-in for each function read, per receiver and then per function, so
+   * the same read hands back the same stand-in. Weak on both sides, so neither
+   * a receiver nor a function is kept alive by having been read.
+   */
+  private readonly calls = new WeakMap<object, WeakMap<Function, Function>>();
+
+  constructor(
+    manager: TryManager<T, K>,
+    private readonly swapCalls: boolean,
+  ) {
+    super(manager);
+  }
+
+  /**
+   * An ordinary read, with a function-valued result handed back behind a proxy
+   * whose call runs against the target when `this` is the object it was read
+   * through. This is what lets `map.get('a')` and a `#private` method work on
+   * a wrapper: `this` there is the wrapper, which a builtin or a private field
+   * rejects, and the swap puts the target in its place.
+   *
+   * Only this handler swaps. The decorator's members need `this` to stay the
+   * proxy, so a call from inside one is caught too, and its handler is left
+   * alone. A `tryClass` front built for a subclass opts out through
+   * `swapCalls`, since its private state is split across two objects and no
+   * single receiver satisfies both (issue #78).
+   *
+   * A call the stand-in swapped that hands back the target, as a method
+   * returning `this` does, hands back the receiver instead, so a fluent chain
+   * stays on the wrapper as it did before the swap. Constructing the stand-in
+   * constructs the original, with the original as `new.target` in place of the
+   * stand-in.
+   *
+   * Six things are left alone:
+   *
+   * - `constructor`, so `wrapped.constructor === Map` holds.
+   * - A `class`, which cannot be called, so its statics keep the class as
+   *   `this` (and with it any static `#private`) and `new.target` stays the
+   *   class. It is memoized as itself.
+   * - A read the wrapper did not forward to the target, which is an object
+   *   inheriting from the wrapper. A call on that object is left as JavaScript
+   *   would leave it.
+   * - An own property that is non-writable and non-configurable, as on a frozen
+   *   object. A proxy's `get` must report such a property's real value or
+   *   throw, so a stand-in cannot be handed back; its function comes back as it
+   *   is, and a direct call on it keeps whatever `this` it is made with. A
+   *   prototype method read through the same object is not own, and swaps.
+   * - A receiver that is not an object, as `Reflect.get(wrapper, 'get', 42)`
+   *   passes, which has nothing to memoize against and nothing to swap for.
+   * - A call with any other `this`, so `wrapped.get.call(other, k)` runs
+   *   against `other`.
+   *
+   * The stand-in is memoized against the receiver rather than the wrapper, the
+   * receiver being what `this` is compared with, and the same reason
+   * {@link RawTryHandler.forwarded} looks at the receiver: a proxy standing in
+   * front of the wrapper is a different receiver with its own stand-ins. The
+   * memo is what keeps `map.get === map.get` true, for a dependency array that
+   * compares them.
+   */
+  override read(target: T, property: string | symbol, receiver: T): unknown {
+    const forwarded = this.forwarded(target, receiver);
+    const value = Reflect.get(target, property, forwarded);
+
+    if (
+      !this.swapCalls ||
+      property === 'constructor' ||
+      typeof value !== 'function' ||
+      forwarded !== target ||
+      !isObject(receiver) ||
+      isFixed(target, property)
+    ) {
+      return value;
+    }
+
+    const standIns = this.calls.get(receiver) ?? new WeakMap<Function, Function>();
+    const cached = standIns.get(value);
+
+    if (cached) {
+      return cached;
+    }
+
+    const standIn: Function = isClass(value)
+      ? value
+      : new Proxy(value, {
+          apply: (fn, thisArg, args) => {
+            const swapped = thisArg === receiver;
+            const result = Reflect.apply(fn, swapped ? target : thisArg, args);
+
+            return swapped && result === target ? receiver : result;
+          },
+          construct: (fn, args, newTarget) =>
+            Reflect.construct(fn, args, newTarget === standIn ? fn : newTarget),
+        });
+
+    this.calls.set(receiver, standIns.set(value, standIn));
+
+    return standIn;
+  }
+
   /**
    * Writes pass through to the object behind the wrapper, save for the two
    * names the wrapper answers itself.
@@ -214,6 +324,37 @@ class RawTryHandler<T extends object, K extends keyof T> extends TryHandler<T, K
     );
   }
 }
+
+/**
+ * Whether a value can be a WeakMap key.
+ */
+const isObject = (value: unknown): value is object =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function';
+
+/**
+ * Whether a function is a `class`, which cannot be called and so has nothing a
+ * stand-in's `apply` could give it. A class seen through a proxy or a `bind`
+ * reads as native code and is not caught here; it gets a stand-in like any
+ * other function.
+ */
+const isClass = (fn: Function): boolean =>
+  /^class\b/.test(Function.prototype.toString.call(fn));
+
+/**
+ * Whether the target holds the property itself, as a data property that can
+ * neither be written nor reconfigured — the one kind a proxy's `get` has to
+ * answer with the target's own value.
+ */
+const isFixed = (target: object, property: string | symbol): boolean => {
+  const descriptor = Reflect.getOwnPropertyDescriptor(target, property);
+
+  return (
+    descriptor !== undefined &&
+    'value' in descriptor &&
+    descriptor.writable === false &&
+    descriptor.configurable === false
+  );
+};
 
 /**
  * The refusal both write traps raise for a name the wrapper answers itself.
