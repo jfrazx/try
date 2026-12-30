@@ -1,4 +1,4 @@
-import { Catch, CatchError, TryCatch } from '../src';
+import { Catch, CatchError, TryCatch, tryClass, tryFn, tryWrap } from '../src';
 import 'reflect-metadata';
 
 const Mark =
@@ -225,5 +225,107 @@ describe('metadata on a caught member', () => {
     expect(descriptor.value.name).toBe('run');
     // What is stored on the member itself needs no list of keys.
     expect(Reflect.getMetadata('mark', descriptor.value)).toBe('kept');
+  });
+});
+
+describe('metadata on a wrapped class or function', () => {
+  const marked = () => {
+    class Example {}
+
+    Reflect.defineMetadata('mark', 'kept', Example);
+
+    return Example;
+  };
+
+  it.each([
+    ['@TryCatch', (klass: any): any => TryCatch()(klass)],
+    ['tryClass', (klass: any): any => tryClass(klass, {})],
+  ])('should keep it on a class wrapped by %s', (_entry, wrap) => {
+    const Result = wrap(marked());
+
+    expect(Reflect.getMetadata('mark', Result)).toBe('kept');
+    expect(Reflect.getMetadata('mark', class extends Result {})).toBe('kept');
+  });
+
+  it('should keep it on a class wrapped by tryWrap', () => {
+    expect(Reflect.getMetadata('mark', tryWrap(marked(), {}))).toBe('kept');
+  });
+
+  it('should keep metadata stored under a member’s name', () => {
+    const tag = Symbol('tag');
+
+    class Example {
+      static make() {}
+      run() {}
+      [tag]() {}
+    }
+
+    Reflect.defineMetadata('args', 'run', Example, 'run');
+    Reflect.defineMetadata('args', 'make', Example, 'make');
+    Reflect.defineMetadata('args', 'tag', Example, tag);
+
+    const Result = TryCatch()(Example);
+
+    expect(Reflect.getMetadata('args', Result, 'run')).toBe('run');
+    expect(Reflect.getMetadata('args', Result, 'make')).toBe('make');
+    expect(Reflect.getMetadata('args', Result, tag)).toBe('tag');
+  });
+
+  it('should not write to the original', () => {
+    const Example = marked();
+    const Result = TryCatch()(Example);
+
+    Reflect.defineMetadata('mark', 'changed', Result);
+
+    expect(Reflect.getMetadata('mark', Example)).toBe('kept');
+  });
+
+  it('should keep it on a tryFn wrapper', () => {
+    const fn = () => {};
+
+    Reflect.defineMetadata('mark', 'kept', fn);
+
+    expect(Reflect.getMetadata('mark', tryFn(fn))).toBe('kept');
+  });
+
+  it('should keep it on a function read through a tryWrap wrapper', () => {
+    const fn = () => {};
+
+    Reflect.defineMetadata('mark', 'kept', fn);
+
+    expect(Reflect.getMetadata('mark', tryWrap({ fn }, {}).fn)).toBe('kept');
+  });
+
+  it('should read from the instance’s constructor when @TryCatch is on top', () => {
+    const Store = (klass: Function): void => {
+      Reflect.defineMetadata('mark', 'kept', klass);
+    };
+
+    @TryCatch()
+    @Store
+    class Example {}
+
+    expect(Reflect.getMetadata('mark', new Example().constructor)).toBe('kept');
+  });
+
+  it('should still wrap a function that refuses to list its keys', () => {
+    const fn = refuseKeys(() => 'ran');
+
+    Reflect.defineMetadata('mark', 'kept', fn);
+
+    const wrapped = tryFn(fn);
+
+    expect(wrapped()).toBe('ran');
+    expect(Reflect.getMetadata('mark', wrapped)).toBe('kept');
+  });
+
+  it('should still hand back a revoked function through a tryWrap wrapper', () => {
+    const { proxy, revoke } = Proxy.revocable(() => {}, {});
+
+    revoke();
+
+    const wrapped = tryWrap({ fn: proxy }, {});
+
+    expect(() => wrapped.fn).not.toThrow();
   });
 });

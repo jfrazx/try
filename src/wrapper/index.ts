@@ -1,6 +1,7 @@
 import type { TryCatchOptions, DecoratedEventMap } from '../interfaces';
 import { TryHandler } from '../handler';
 import { TryManager, type TryInheritance } from '../manager';
+import { copyMetadata } from '../metadata';
 
 /** Internal. The constructor shape `@TryCatch` accepts and returns, so the wrapped class stays newable. */
 export interface TryConstruct<T extends object> {
@@ -203,6 +204,7 @@ export class TryClassWrapper<
     const handler = new TryClassWrapper<T, K>(klass, options);
     const wrapper = new Proxy(klass, handler);
 
+    copyMetadata(klass, wrapper);
     this.wrapped.add(klass).add(wrapper);
     this.managerMap.set(wrapper, handler.manager);
 

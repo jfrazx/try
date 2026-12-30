@@ -4,6 +4,7 @@ import { Handle } from '../handler/rules/interfaces';
 import { CatchRunner } from '../catcher';
 import { isFunction } from '../helpers';
 import { TryClassWrapper } from '../wrapper';
+import { copyMetadata } from '../metadata';
 import { markWrapper } from '../handler';
 
 /**
@@ -228,6 +229,7 @@ export function tryFn<F extends (...args: any[]) => any>(
   }) as TryFn<F>;
 
   markWrapper(wrapper);
+  copyMetadata(fn, wrapper);
   // A wrapper passes `Object.getPrototypeOf` to the function, so a walk up a
   // chain through it would step past a wrapped class standing behind it.
   TryClassWrapper.recordStandIn(wrapper, fn);
