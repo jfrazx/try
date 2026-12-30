@@ -314,6 +314,10 @@ neither can affect the other, precisely because nothing is written to the target
   A `class` read through the wrapper comes back as the original, since there
   is no call on it to swap.
 
+  Because `this` is the target on a direct call, a method that reads `this.try`
+  finds nothing there and throws. An `async` method returning `this` resolves
+  to the target, not the wrapper.
+
 - A target behind a proxy is not seen through, and that includes a proxy in
   front of a wrapper, which is not taken for one. `.try` runs each member
   against the proxy, so a method that checks its receiver fails on every call
