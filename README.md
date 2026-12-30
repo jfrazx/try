@@ -496,12 +496,16 @@ As an instance is built:
   ([#78](https://github.com/jfrazx/try/issues/78)). An object a
   `@TryCatch` subclass builds before `super()` against such a base stays bare
   in the reference the constructor kept.
-- A `@TryCatch` subclass that builds an object with its own `new.target` before
+- An object a `@TryCatch` subclass builds with its own `new.target` before
   `super()` (`Reflect.construct(Base, args, new.target)`) has `.try` defined on
-  it only when the constructor returns `this` or that object. When it returns
-  anything else, such as a proxy of `this` or a cached instance, nothing
-  built along the way is equipped, since the library cannot tell which one
-  `super()` built.
+  it once the constructor returns `this`. It answers for the members `tryClass`
+  mapped, not for the subclass's own `@Try` members. When the constructor
+  returns that object itself, it is handed out behind the decorator's proxy
+  instead, and a reference the constructor kept stays bare. When it returns an
+  object not built along the way, such as a proxy of `this` or a cached
+  instance, nothing is equipped, since the library cannot tell which one
+  `super()` built. The same goes for an undecorated class in between whose
+  constructor returns one of those, which is then what `this` is.
 - A subclass declaring a class field named `try` cannot be constructed. The
   field is defined after `super()` has already defined `.try`, and throws a
   `TypeError`.

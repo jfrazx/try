@@ -1211,6 +1211,11 @@ describe('tryClass and a subclass decorated with @TryCatch', () => {
 
     @TryCatch()
     class Sub extends Wrapped {
+      @Try()
+      own(): string {
+        throw new Error('own');
+      }
+
       constructor(host: string) {
         saved = Reflect.construct(Wrapped, [host], new.target);
 
@@ -1221,10 +1226,12 @@ describe('tryClass and a subclass decorated with @TryCatch', () => {
     const sub = new Sub('h') as any;
 
     expect(sub.try.connect()).toBeNull();
+    expect(sub.try.own()).toBeNull();
     expect(saved).toBeInstanceOf(Sub);
     expect(saved.try.connect()).toBeNull();
     expect(saved.getTryManager()).not.toBe(sub.getTryManager());
     // tryClass's map only, as without the decorator
+    expect(() => saved.try.own()).toThrow("Property 'own' does not exist in TryMap");
     expect(saved.getTryManager()).toBe(
       (Reflect.construct(Wrapped, ['x'], Sub) as any).getTryManager(),
     );
@@ -1251,6 +1258,147 @@ describe('tryClass and a subclass decorated with @TryCatch', () => {
     expect(saved[0].try.connect()).toBeNull();
     expect(saved[1].try.connect()).toBeNull();
     expect(saved[0]).not.toBe(saved[1]);
+  });
+
+  it('should equip what each of two stacked decorated classes built before super()', () => {
+    const Wrapped = Base();
+    let middleSaved: any;
+    let leafSaved: any;
+
+    @TryCatch()
+    class Middle extends Wrapped {
+      constructor(host: string) {
+        middleSaved = Reflect.construct(Wrapped, [host], new.target);
+
+        super(host);
+      }
+    }
+
+    @TryCatch()
+    class Leaf extends Middle {
+      constructor(host: string) {
+        leafSaved = Reflect.construct(Wrapped, [host], new.target);
+
+        super(host);
+      }
+    }
+
+    const leaf = new Leaf('h') as any;
+
+    expect(leaf.try.connect()).toBeNull();
+    expect(middleSaved.try.connect()).toBeNull();
+    expect(leafSaved.try.connect()).toBeNull();
+    expect(Object.getOwnPropertyNames(leaf)).toEqual(['host']);
+  });
+
+  it('should equip an object built before super() through three stacked decorated classes', () => {
+    const Wrapped = Base();
+    let saved: any;
+
+    @TryCatch()
+    class Bottom extends Wrapped {}
+
+    @TryCatch()
+    class Middle extends Bottom {}
+
+    @TryCatch()
+    class Leaf extends Middle {
+      constructor(host: string) {
+        saved = Reflect.construct(Wrapped, [host], new.target);
+
+        super(host);
+      }
+    }
+
+    const leaf = new Leaf('h') as any;
+
+    expect(saved.try.connect()).toBeNull();
+    expect(Object.getOwnPropertyNames(leaf)).toEqual(['host']);
+  });
+
+  it('should equip what was built between two constructions of the same cached instance', () => {
+    const cache = new Map<string, object>();
+    const Wrapped = tryClass(
+      class extends Client {
+        constructor(host: string) {
+          super(host);
+
+          const cached = cache.get(host);
+
+          if (cached) {
+            return cached as this;
+          }
+
+          cache.set(host, this);
+        }
+      },
+      { connect: {} },
+    );
+    let saved: any;
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        void Reflect.construct(Wrapped, [host], new.target);
+        saved = Reflect.construct(Wrapped, ['other'], new.target);
+
+        super(host);
+      }
+    }
+
+    const sub = new Sub('h') as any;
+
+    expect(saved.host).toBe('other');
+    expect(saved.try.connect()).toBeNull();
+    // recorded ahead of itself, and still left to the decorator
+    expect(sub.try.connect()).toBeNull();
+    expect(Object.getOwnPropertyNames(sub)).toEqual(['host']);
+  });
+
+  it('should leave an object bare when an undecorated class between returns a proxy', () => {
+    const Wrapped = Base();
+    let saved: any;
+
+    class Middle extends Wrapped {
+      constructor(host: string) {
+        super(host);
+
+        return new Proxy(this, {});
+      }
+    }
+
+    @TryCatch()
+    class Sub extends Middle {
+      constructor(host: string) {
+        saved = Reflect.construct(Wrapped, [host], new.target);
+
+        super(host);
+      }
+    }
+
+    const sub = new Sub('h') as any;
+
+    expect(sub.try.connect()).toBeNull();
+    expect(Object.getOwnPropertyNames(sub)).toEqual(['host']);
+    expect(saved.try).toBeUndefined();
+  });
+
+  it('should equip an instance of the base built before super() as it is built', () => {
+    const Wrapped = Base();
+    let equippedEarly: boolean | undefined;
+
+    @TryCatch()
+    class Sub extends Wrapped {
+      constructor(host: string) {
+        equippedEarly = Object.getOwnPropertyNames(new Wrapped('i')).includes('try');
+
+        super(host);
+      }
+    }
+
+    void new Sub('h');
+
+    expect(equippedEarly).toBe(true);
   });
 
   it("should equip a nested construction's leftovers in that construction only", () => {
@@ -1371,6 +1519,35 @@ describe('tryClass and a subclass decorated with @TryCatch', () => {
   });
 
   it('should leave the instance super() built bare when the constructor returns a cached one', () => {
+    const cache: object[] = [];
+    const built: object[] = [];
+
+    @TryCatch()
+    class Sub extends Base() {
+      constructor(host: string) {
+        super(host);
+
+        built.push(this);
+
+        if (cache.length) {
+          return cache[0] as Sub;
+        }
+
+        cache.push(this);
+      }
+    }
+
+    void new Sub('a');
+
+    const second = new Sub('b') as any;
+
+    expect(second.host).toBe('a');
+    expect(second.try.connect()).toBeNull();
+    expect(built).toHaveLength(2);
+    expect(Object.getOwnPropertyNames(built[1])).toEqual(['host']);
+  });
+
+  it('should hand back a cached instance of a subclass the map cannot be resolved against', () => {
     const cache: object[] = [];
     const Wrapped = tryClass(Client, { connect: {} });
 

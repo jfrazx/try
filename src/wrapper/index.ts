@@ -44,7 +44,8 @@ export class TryClassWrapper<
   /**
    * What the `tryClass` trap built bare during each construction in
    * {@link TryClassWrapper.constructing}, kept in step with it, and how to equip
-   * each once the construction is over.
+   * each once the construction is over. What a decorated class below handed up
+   * is recorded among them, already equipped, to mark where it was built.
    *
    * A frame holds `undefined` until something is deferred into it, so an
    * ordinary decorated construction allocates nothing for this.
@@ -105,6 +106,15 @@ export class TryClassWrapper<
    * `super()`: the discarded `this` is recorded ahead of it and is equipped,
    * though nothing hands it out.
    *
+   * A base that caches its instances can hand the same one back twice in one
+   * construction, so the last record of the returned object is the one that
+   * counts, and an earlier record of it is passed over.
+   *
+   * When a decorated class extends another, `super()` hands the outer one the
+   * inner one's proxy, which the trap never saw. The inner construction records
+   * it in the outer one's frame as it finishes. Only a frame that already holds
+   * something needs it, since there is otherwise nothing ahead of it to equip.
+   *
    * Nothing is equipped when the constructor throws, so the object it built
    * stays bare along with the instance that never came out.
    */
@@ -112,25 +122,40 @@ export class TryClassWrapper<
     TryClassWrapper.constructing.push(newTarget);
     TryClassWrapper.deferred.push(undefined);
 
+    let built: T;
+
     try {
-      const built = Reflect.construct(target, args, newTarget);
+      built = Reflect.construct(target, args, newTarget);
+
       const deferred = TryClassWrapper.deferred[TryClassWrapper.deferred.length - 1];
 
       // Guarded rather than defaulted to [], which would allocate an array on
       // every construction that deferred nothing.
       if (deferred) {
-        const end = deferred.findIndex(({ instance }) => instance === built);
+        const end = deferred.findLastIndex(({ instance }) => instance === built);
 
         for (let i = 0; i < end; i++) {
-          deferred[i].equip();
+          if (deferred[i].instance !== built) {
+            deferred[i].equip();
+          }
         }
       }
-
-      return TryHandler.wrap<T, K>(built, this.manager);
     } finally {
       TryClassWrapper.constructing.pop();
       TryClassWrapper.deferred.pop();
     }
+
+    const wrapper = TryHandler.wrap<T, K>(built, this.manager);
+
+    // This frame is gone, so both ask about the construction around this one.
+    if (
+      TryClassWrapper.isConstructing(newTarget) &&
+      TryClassWrapper.deferred.at(-1)
+    ) {
+      TryClassWrapper.defer(wrapper, () => {});
+    }
+
+    return wrapper;
   }
 
   /**
@@ -276,13 +301,14 @@ export class TryClassWrapper<
   }
 
   /**
-   * Records an instance the `tryClass` trap built bare in the innermost
-   * decorated construction, with how to equip it.
+   * Records an instance built during the innermost decorated construction, with
+   * how to equip it: one the `tryClass` trap built bare, or the proxy a
+   * decorated class below handed up, which needs nothing more.
    *
    * Only called while {@link TryClassWrapper.isConstructing} holds, so there is
    * a frame to record into. The list is created on first use.
    *
-   * @param instance - the instance built bare
+   * @param instance - the instance built
    * @param equip - equips it, run if it was recorded before what the construction wraps
    */
   static defer(instance: object, equip: () => void): void {
