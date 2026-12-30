@@ -3,6 +3,7 @@ import type { TryManager } from '../../manager';
 import { HandlerRuleRunner } from '../rules';
 import { handledNames } from '../rules/interfaces';
 import { markWrapper } from '../wrapped';
+import { copyMetadata } from '../../metadata';
 import { upChain } from '../../helpers';
 
 /**
@@ -218,6 +219,12 @@ class RawTryHandler<T extends object, K extends keyof T> extends TryHandler<T, K
           construct: (fn, args, newTarget) =>
             Reflect.construct(fn, args, newTarget === standIn ? fn : newTarget),
         });
+
+    // A stand-in is a proxy, which `reflect-metadata` looks up as an object of
+    // its own. A class is handed back as itself and still has its metadata.
+    if (standIn !== value) {
+      copyMetadata(value, standIn);
+    }
 
     this.calls.set(receiver, standIns.set(value, standIn));
 

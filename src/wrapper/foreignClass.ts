@@ -1,5 +1,6 @@
 import { rejectReservedNames, rejectWithoutPrototype } from '../foreign';
 import type { TryManager } from '../manager';
+import { copyMetadata } from '../metadata';
 import { TryClassWrapper } from './index';
 import { equip } from './equip';
 
@@ -166,6 +167,7 @@ export class ForeignClassWrapper<T extends Function> implements ProxyHandler<T> 
     const handler = new ForeignClassWrapper<T>(buildManager);
     const wrapper = new Proxy(klass, handler);
 
+    copyMetadata(klass, wrapper);
     TryClassWrapper.record(wrapper, handler.file(wrapper));
 
     return wrapper;

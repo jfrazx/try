@@ -696,6 +696,50 @@ Members must also be instance members. A static is handed the constructor rather
 than the prototype, so it never reaches the registry `@TryCatch()` builds —
 `@CatchError()` is the one to reach for there, since it needs no registry.
 
+## Other decorators
+
+A caught method or getter is replaced by a wrapper, and a wrapped class or
+function has a proxy in front of it. Metadata that other decorators stored with
+[`reflect-metadata`](https://github.com/microsoft/reflect-metadata) is kept, so
+a framework reading it back still finds it, and on a member it doesn't matter
+whether the other decorator is above or below the catching one. The library
+doesn't need `reflect-metadata` otherwise.
+
+```ts
+import 'reflect-metadata';
+import { CatchError } from '@status/try';
+
+const Route =
+  (path: string) =>
+  (_target: object, _property: string, descriptor: PropertyDescriptor): void => {
+    Reflect.defineMetadata('route', path, descriptor.value);
+  };
+
+class Users {
+  @CatchError()
+  @Route('/users')
+  list(): string[] {
+    throw new Error('unreachable');
+  }
+}
+
+Reflect.getMetadata('route', Users.prototype.list); // '/users'
+new Users().list(); // null
+```
+
+Plain properties set on a method or getter are kept too, except a `call`,
+`apply` or `bind` of its own, which would go around the catcher.
+
+The copy is taken when the wrapper is built, so what is stored on the original
+later isn't seen. Metadata stored on a class under a member's name is copied
+for the names the class and its prototype declare themselves. The API can't list
+the others, so what is stored under an inherited method's name, or an instance
+field's, is missed.
+
+Put `@TryCatch()` above other class decorators. One placed above it stores its
+metadata on the decorated class only, and a framework that looks it up through
+`instance.constructor` won't find it.
+
 ## Options
 
 `@Try()`, `@Catch()` and `@CatchError()` all take the same two options.

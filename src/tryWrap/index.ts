@@ -1,5 +1,6 @@
 import type { TryCatchOptions, TryMembers, Tryable } from '../interfaces';
 import { TryClassWrapper } from '../wrapper';
+import { copyMetadata } from '../metadata';
 import { TryHandler } from '../handler';
 import { TryManager } from '../manager';
 import { isFunction } from '../helpers';
@@ -75,6 +76,7 @@ export function tryWrap<T extends object, M extends TryMembers<T>>(
   const wrapper = TryHandler.wrap<T, K>(target, manager, 'raw');
 
   if (isFunction(target)) {
+    copyMetadata(target, wrapper as unknown as Function);
     TryClassWrapper.recordStandIn(wrapper as unknown as Function, target);
   }
 
