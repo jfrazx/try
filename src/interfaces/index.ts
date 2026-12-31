@@ -238,6 +238,15 @@ export interface TryError {
   arguments: any[];
   /** The configured fallback, before `runOnError` has had its chance to replace it. */
   returnOnError: any;
+  /**
+   * The object the member was called on: the class for a static, the raw target
+   * under {@link tryWrap}, the built object under {@link tryClass}, and the
+   * call's `this` under {@link tryFn}, which may be `undefined`.
+   *
+   * It is not enumerable, so logging or spreading a `TryError` leaves it out.
+   * Inside a constructor it may be only partly built.
+   */
+  readonly instance: any;
 }
 
 /**

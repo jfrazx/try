@@ -1,4 +1,5 @@
 import type { CatchError, TryCatchBinding, TryCatchPrepare } from '../interfaces';
+import type { TryError } from '../../interfaces';
 import type { OptionsContainer } from '../../options';
 import { copyMetadata, copyOwnProperties } from '../../metadata';
 import { isFunction } from '../../helpers';
@@ -33,15 +34,15 @@ export abstract class ErrorCatcher<
    * The one try block every catcher runs through: `run` is what differs, and
    * whatever it throws or returns meets the same options.
    *
-   * @param _receiver - the object the member was reached on
+   * @param receiver - the object the member was reached on
    * @param args - the arguments it was called with
    * @param run - produces the member's value
    */
-  protected attempt(_receiver: T, args: any[], run: () => any): any {
+  protected attempt(receiver: T, args: any[], run: () => any): any {
     try {
-      return this.catchReturn(run(), args);
+      return this.catchReturn(run(), receiver, args);
     } catch (error: any) {
-      return this.onError(error as Error, args);
+      return this.onError(error as Error, receiver, args);
     }
   }
 
@@ -74,14 +75,14 @@ export abstract class ErrorCatcher<
    * `undefined` or `null` belongs to something else, and the caller is owed
    * what the member returned rather than nothing.
    */
-  private catchReturn(returnValue: any, args: any[]): any {
+  private catchReturn(returnValue: any, receiver: T, args: any[]): any {
     const attach = returnValue?.catch;
 
     if (!isFunction(attach)) {
       return returnValue;
     }
 
-    const handler = (error: Error) => this.onError(error, args);
+    const handler = (error: Error) => this.onError(error, receiver, args);
 
     return Reflect.apply(attach, returnValue, [handler]) ?? returnValue;
   }
@@ -99,14 +100,22 @@ export abstract class ErrorCatcher<
    * That mismatch surfaces in the first thing anyone does with the field:
    * `${property}` throws on a symbol, so the documented way to log a failure
    * would itself throw, inside the callback written to handle failures.
+   *
+   * `instance` is defined rather than listed with the rest, which leaves it
+   * non-enumerable. A handler that logs the whole `TryError` would otherwise
+   * print the object with it, and whatever that object holds.
    */
-  protected onError(error: Error, args: any[]): any {
-    const runOnResult = this.options.runOnError({
+  protected onError(error: Error, receiver: T, args: any[]): any {
+    const tryError = {
       error,
       arguments: args,
       property: String(this.property),
       returnOnError: this.options.returnOnError,
-    });
+    } as TryError;
+
+    Object.defineProperty(tryError, 'instance', { value: receiver });
+
+    const runOnResult = this.options.runOnError(tryError);
 
     return runOnResult ?? this.options.returnOnError ?? null;
   }

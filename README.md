@@ -797,6 +797,7 @@ It receives a `TryError`:
 | `property`      | `string` | the method or accessor that threw      |
 | `arguments`     | `any[]`  | the arguments it was called with       |
 | `returnOnError` | `any`    | the configured fallback, for reference |
+| `instance`      | `any`    | the object the member was called on    |
 
 **A value returned from `runOnError` wins.** The resolution order is the
 callback's return, then `returnOnError`, then `null` — so returning nothing (or
@@ -819,6 +820,48 @@ class Config {
 
 new Config().parse('not json'); // 'malformed' -- the callback's return wins
 ```
+
+### `instance`
+
+Inside a handler `this` is not the object, so `instance` carries it. That is how
+a handler uses an injected logger:
+
+```ts
+import { CatchError, type TryError } from '@status/try';
+
+class Notifier {
+  constructor(readonly logger: Pick<Console, 'warn'>) {}
+
+  @CatchError({
+    runOnError: ({ instance, error }: TryError) => {
+      instance.logger.warn(error.message);
+    },
+  })
+  notify(message: string): void {
+    throw new Error(`cannot send ${message}`);
+  }
+}
+
+new Notifier(console).notify('hello'); // null, after the warning
+```
+
+Under `tryWrap` it is the target rather than the wrapper, and under `tryClass`
+the object the class built, even when that is handed out behind a proxy. Under
+`tryFn` it is the `this` the call provides, so `undefined` for `parse.try(x)`.
+For a static it is the class.
+
+It isn't enumerable, so logging or spreading the whole `TryError` leaves it
+out. Destructuring still reads it.
+
+A few things to watch for:
+
+- A member called from a constructor may hand over an instance that isn't
+  finished. A handler that relies on a field not yet set can throw, and that
+  error reaches the caller.
+- On a `@TryCatch` class it is the library's proxy, so a `#private` field can't
+  be read through it.
+- Calling an always-catching member from its own handler recurses, since the
+  call is caught and runs the handler again.
 
 ### Class-wide defaults
 
