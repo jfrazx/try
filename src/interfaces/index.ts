@@ -1,5 +1,4 @@
 import type { TryManager } from '../manager';
-import type { Uninferred } from '../foreign';
 
 /**
  * The shape of the `.try` map: the catchable members of `T`, minus `try`
@@ -302,7 +301,7 @@ interface SharedOptions<Args extends any[], Instance, E = Error> {
    * @returns a replacement for `returnOnError`, or `null`/`undefined` to leave it alone
    */
   // `E` is held out of inference here: `catchIf` alone decides it
-  runOnError?(tryError: TryError<Args, Instance, Uninferred<E>>): any;
+  runOnError?(tryError: TryError<Args, Instance, NoInfer<E>>): any;
 }
 
 /**
@@ -427,7 +426,7 @@ export type NarrowedMembers<T extends object, E> = {
       tryError: TryError<
         K extends keyof T ? MemberArguments<T[K]> : any[],
         T,
-        Uninferred<unknown extends E[K] ? Error : E[K]>
+        NoInfer<unknown extends E[K] ? Error : E[K]>
       >,
     ): any;
   };
@@ -437,9 +436,9 @@ export type NarrowedMembers<T extends object, E> = {
  * Internal. Whether a function's last two overloads take different parameters.
  *
  * Each signature here is matched with one of the function's, from the last
- * back. A function with only one leaves the first with nothing to match, which
- * TypeScript 6 answers by repeating the one there is and 4.9 by `unknown[]` or
- * by not matching at all. None of those is an overload.
+ * back. A function with only one has it matched twice, which is not an
+ * overload. An earlier overload that takes anything is not counted as one
+ * either.
  */
 export type Overloaded<M> = M extends {
   (...args: infer A): any;

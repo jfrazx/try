@@ -14,7 +14,6 @@ import {
   rejectReservedNames,
   rejectWrapper,
   type StrictMembers,
-  type Uninferred,
 } from '../foreign';
 
 /**
@@ -81,17 +80,17 @@ import {
 export function tryWrap<T extends object, E, _Explicit>(
   target: T,
   members: NarrowedMembers<T, E> & StrictMembers<T, E>,
-  options?: TryCatchOptions<Uninferred<T>>,
+  options?: TryCatchOptions<NoInfer<T>>,
 ): Tryable<T, Extract<keyof E, keyof T>>;
 export function tryWrap<T extends object, M extends TryMembers<T>>(
   target: T,
   members: M & StrictMembers<T, M>,
-  options?: TryCatchOptions<Uninferred<T>>,
+  options?: TryCatchOptions<NoInfer<T>>,
 ): Tryable<T, Extract<keyof M, keyof T>>;
 export function tryWrap<T extends object, M extends TryMembers<T>>(
   target: T,
   members: M & StrictMembers<T, M>,
-  options: TryCatchOptions<Uninferred<T>> = {},
+  options: TryCatchOptions<NoInfer<T>> = {},
 ): Tryable<T, Extract<keyof M, keyof T>> {
   type K = Extract<keyof M, keyof T>;
 

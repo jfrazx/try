@@ -19,6 +19,8 @@ npm install @status/try
 yarn add @status/try
 ```
 
+The typings need TypeScript 5.4 or later.
+
 Decorators are the legacy (stage 2) kind, so `experimentalDecorators` must be
 enabled:
 
