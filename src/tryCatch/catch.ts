@@ -26,6 +26,7 @@ import { registerMember } from './register';
  *
  * @template T - the class owning the decorated member
  * @template Args - the arguments `runOnError` expects, read off its annotation
+ * @template E - the error `runOnError` reads, decided by `catchIf`
  * @param tryOptions - per-member catching behavior, overriding the class defaults
  * @returns a method decorator that registers the member with its class
  *
@@ -49,8 +50,8 @@ import { registerMember } from './register';
  * example.try.method(); // null
  * ```
  */
-export function Catch<T extends object = any, Args extends any[] = any[]>(
-  tryOptions?: TryOptions<Args, T>,
+export function Catch<T extends object = any, Args extends any[] = any[], E = Error>(
+  tryOptions?: TryOptions<Args, T, E>,
 ): <M>(
   target: T,
   property: PropertyKey,
@@ -65,11 +66,13 @@ export function Catch<T extends object = any, Args extends any[] = any[]>(
  *
  * @template T - the class owning the decorated member
  * @template K - the member the options are for
+ * @template E - the error `runOnError` reads. It is not inferred once `T` and
+ * `K` are given, so name it to match `catchIf`
  * @param tryOptions - per-member catching behavior, overriding the class defaults
  * @returns a method decorator that registers the member with its class
  */
-export function Catch<T extends object, K extends keyof T>(
-  tryOptions?: TryOptions<MemberArguments<T[K]>, T>,
+export function Catch<T extends object, K extends keyof T, E = Error>(
+  tryOptions?: TryOptions<MemberArguments<T[K]>, T, E>,
 ): (
   target: T,
   property: K,
@@ -85,14 +88,14 @@ export function Catch<T extends object, K extends keyof T>(
  *
  * @hidden
  */
-export function Catch<T extends object = any, Args extends any[] = any[]>(
-  tryOptions?: TryOptions<Args, T>,
+export function Catch<T extends object = any, Args extends any[] = any[], E = Error>(
+  tryOptions?: TryOptions<Args, T, E>,
 ): <M>(
   target: T,
   property: PropertyKey,
   descriptor: TypedPropertyDescriptor<M> & HandlerMatches<Args, M>,
 ) => void;
-export function Catch<T extends object>(tryOptions: TryOptions = {}) {
+export function Catch<T extends object>(tryOptions: TryOptions<any, any, any> = {}) {
   return <K extends keyof T>(
     target: T,
     property: string | K,

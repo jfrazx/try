@@ -9,6 +9,7 @@ export interface TryAllOptions {
 const defaultTryOptions: Required<RegistrationOptions> = {
   alwaysCatch: false,
   returnOnError: null,
+  catchIf: () => true,
   runOnError: () => {},
 };
 
@@ -33,7 +34,8 @@ export class OptionsContainer {
    * `runOnError` is called by the catcher, so an `undefined` one — which
    * `runOnError?:` accepts, and `verbose ? log : undefined` produces — falls
    * back to the source before it rather than replacing it with something that
-   * cannot be called. The other options keep spreading as given: an
+   * cannot be called. `catchIf` is called too, and falls back the same way: a
+   * member left without one of its own keeps the class's. The other options keep spreading as given: an
    * `undefined` `returnOnError` still overrides a class-wide one, and the
    * catcher hands back `null` for it, as before.
    */
@@ -45,6 +47,7 @@ export class OptionsContainer {
       ...defaultTryOptions,
       ...global,
       ...tryOptions,
+      catchIf: tryOptions?.catchIf ?? global.catchIf ?? defaultTryOptions.catchIf,
       runOnError:
         tryOptions?.runOnError ?? global.runOnError ?? defaultTryOptions.runOnError,
     };

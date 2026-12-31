@@ -1,4 +1,5 @@
 import type { TryManager } from '../manager';
+import type { Uninferred } from '../foreign';
 
 /**
  * The shape of the `.try` map: the catchable members of `T`, minus `try`
@@ -181,8 +182,8 @@ export interface TryMethods<T extends object, K extends keyof T> {
  * Class-wide defaults passed to {@link TryCatch}, applied to every member it
  * registers.
  *
- * Only `runOnError` is settable here. `returnOnError` is per-member and lives
- * on {@link TryOptions}, because a single fallback value rarely suits every
+ * Only `runOnError` and `catchIf` are settable here. `returnOnError` is
+ * per-member and lives on {@link TryOptions}, because a single fallback value rarely suits every
  * member of a class.
  *
  * @template Instance - the object `runOnError` reads as `instance`. The handler
@@ -217,6 +218,7 @@ export interface TryCatchOptions<Instance = any> extends SharedOptions<
  *
  * @template Args - the arguments of the member that threw
  * @template Instance - the object that member was called on
+ * @template E - what was thrown, as `catchIf` narrows it
  *
  * @example
  * ```ts
@@ -235,9 +237,9 @@ export interface TryCatchOptions<Instance = any> extends SharedOptions<
  * new Loader().load(); // null, after warning "load: nope"
  * ```
  */
-export interface TryError<Args extends any[] = any[], Instance = any> {
+export interface TryError<Args extends any[] = any[], Instance = any, E = Error> {
   /** The error the member threw. */
-  error: Error;
+  error: E;
   /**
    * Name of the member that threw. A symbol-named member arrives in its
    * `String()` form — `Symbol(parse)` — so this is always safe to interpolate.
@@ -259,10 +261,32 @@ export interface TryError<Args extends any[] = any[], Instance = any> {
 }
 
 /**
+ * Internal. What `catchIf` takes: a type guard, or any test answering yes or
+ * no.
+ */
+export type ErrorPredicate<E> =
+  ((error: unknown) => error is E) | ((error: unknown) => boolean);
+
+/**
  * Options common to the class-wide and per-member forms. Not exported; its
  * members surface on {@link TryCatchOptions} and {@link TryOptions}.
  */
-interface SharedOptions<Args extends any[], Instance> {
+interface SharedOptions<Args extends any[], Instance, E = Error> {
+  /**
+   * Decides which errors are caught. It runs first, with whatever was thrown.
+   * For an error it declines nothing else happens: `runOnError` is not called,
+   * `returnOnError` is not applied, and the error propagates unchanged. Without
+   * one every error is caught. If the predicate itself throws, that error
+   * propagates instead.
+   *
+   * A member's own wins over a class-wide one, so `() => true` opts a member
+   * out of the class's.
+   *
+   * @param error - what was thrown, which need not be an `Error`
+   * @returns whether to catch it
+   */
+  catchIf?: ErrorPredicate<E>;
+
   /**
    * Runs when a member throws — logging, metrics — called with the
    * {@link TryError} before the fallback value is handed back.
@@ -271,12 +295,14 @@ interface SharedOptions<Args extends any[], Instance> {
    * `undefined` is handed to the caller in place of `returnOnError`. Mind
    * implicit arrow returns: `({ error }) => logger.warn(error)` returns
    * whatever `logger.warn` returns, quietly replacing the configured fallback.
-   * Give the handler a block body to run it purely as a side effect.
+   * Give the handler a block body to run it purely as a side effect. To hand
+   * back `null` or `undefined` on purpose, return them wrapped in {@link asIs}.
    *
    * @param tryError - what threw, where, and what would otherwise be returned
    * @returns a replacement for `returnOnError`, or `null`/`undefined` to leave it alone
    */
-  runOnError?(tryError: TryError<Args, Instance>): any;
+  // `E` is held out of inference here: `catchIf` alone decides it
+  runOnError?(tryError: TryError<Args, Instance, Uninferred<E>>): any;
 }
 
 /**
@@ -292,6 +318,7 @@ interface SharedOptions<Args extends any[], Instance> {
  *
  * @template Args - the arguments `runOnError` reads
  * @template Instance - the object `runOnError` reads as `instance`
+ * @template E - the error `runOnError` reads, decided by `catchIf`
  *
  * @example
  * ```ts
@@ -310,10 +337,12 @@ interface SharedOptions<Args extends any[], Instance> {
 export interface TryOptions<
   Args extends any[] = any[],
   Instance = any,
-> extends SharedOptions<Args, Instance> {
+  E = Error,
+> extends SharedOptions<Args, Instance, E> {
   /**
    * Value a caught member yields in place of throwing. Defaults to `null`, and
-   * a non-nullish return from `runOnError` takes precedence over it.
+   * a non-nullish return from `runOnError` takes precedence over it. For an
+   * `undefined` fallback, wrap it: `asIs(undefined)`. See {@link asIs}.
    */
   returnOnError?: any;
 }
@@ -373,6 +402,35 @@ export type TryMembers<T extends object> = {
     MemberArguments<T[K]>,
     T
   >;
+};
+
+/**
+ * Internal. A member map that infers one error type per member from its
+ * `catchIf`, for the first overload of {@link tryWrap} and {@link tryClass}.
+ *
+ * The whole map is what `E` is read back out of. Intersected with a second
+ * inferred map, `catchIf` narrows to `Error` or its own type rather than its
+ * own. {@link TryMembers} stays the second overload, which is what a map
+ * forwarded as that type resolves to.
+ *
+ * @template T - the object whose members are mapped
+ * @template E - each mapped member's error, keyed by member
+ */
+export type NarrowedMembers<T extends object, E> = {
+  [K in keyof E]: {
+    catchIf?: ErrorPredicate<E[K]>;
+    returnOnError?: any;
+    // a method, as on `SharedOptions`: a handler annotated with a narrower
+    // error would otherwise send the whole map to the second overload, and
+    // every other member would lose its narrowing
+    runOnError?(
+      tryError: TryError<
+        K extends keyof T ? MemberArguments<T[K]> : any[],
+        T,
+        Uninferred<unknown extends E[K] ? Error : E[K]>
+      >,
+    ): any;
+  };
 };
 
 /**
@@ -459,7 +517,7 @@ export interface DecoratedEventMap<T extends object, K extends keyof T> {
 }
 
 /** Internal. {@link TryOptions} plus the resolved `alwaysCatch` flag each decorator hard-sets; never user-supplied. */
-export interface RegistrationOptions extends TryOptions {
+export interface RegistrationOptions extends TryOptions<any[], any, any> {
   alwaysCatch: boolean;
 }
 

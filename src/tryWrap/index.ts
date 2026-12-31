@@ -1,4 +1,9 @@
-import type { TryCatchOptions, TryMembers, Tryable } from '../interfaces';
+import type {
+  TryCatchOptions,
+  TryMembers,
+  Tryable,
+  NarrowedMembers,
+} from '../interfaces';
 import { TryClassWrapper } from '../wrapper';
 import { copyMetadata } from '../metadata';
 import { TryHandler } from '../handler';
@@ -40,8 +45,17 @@ import {
  * `arguments` and `instance`, the one in `options` `instance` alone, since it
  * serves every member.
  *
+ * A member's `catchIf` types the `error` its own `runOnError` reads. A guard
+ * written inline needs its parameter annotated for that,
+ * `(error: unknown): error is NotFound => …`: without the annotation TypeScript
+ * settles the type before reading the guard, and `error` stays `Error`.
+ *
  * @template T - the object being wrapped
- * @template M - the member map, which is what types `.try`
+ * @template E - each mapped member's error, as its `catchIf` narrows it. A
+ * map passed on as {@link TryMembers} resolves to the second signature, where
+ * every member's is `Error`
+ * @template _Explicit - never given. It keeps a call that writes out two type
+ * arguments, the target and the map, on the second signature
  * @param target - the object whose members should become catchable
  * @param members - the members to make catchable, each with its own options
  * @param options - defaults applied to every member in the map
@@ -64,6 +78,16 @@ import {
  * json.try.parse('{"a":"b"}'); // { a: 'b' }
  * ```
  */
+export function tryWrap<T extends object, E, _Explicit>(
+  target: T,
+  members: NarrowedMembers<T, E> & StrictMembers<T, E>,
+  options?: TryCatchOptions<Uninferred<T>>,
+): Tryable<T, Extract<keyof E, keyof T>>;
+export function tryWrap<T extends object, M extends TryMembers<T>>(
+  target: T,
+  members: M & StrictMembers<T, M>,
+  options?: TryCatchOptions<Uninferred<T>>,
+): Tryable<T, Extract<keyof M, keyof T>>;
 export function tryWrap<T extends object, M extends TryMembers<T>>(
   target: T,
   members: M & StrictMembers<T, M>,
