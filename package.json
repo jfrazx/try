@@ -43,7 +43,8 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "coverage": "jest --coverage",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
+    "typecheck:consumer": "node node_modules/typescript-5.4/bin/tsc -p test/consumer",
     "spell": "cspell lint --no-progress --fail-fast \"**\""
   },
   "keywords": [
@@ -79,6 +80,7 @@
     "tsdown": "^0.23.0",
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
+    "typescript-5.4": "npm:typescript@5.4.5",
     "typescript-eslint": "^8.70.0"
   },
   "bugs": {

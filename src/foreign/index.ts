@@ -265,27 +265,15 @@ const descriptorSource = (target: object, property: PropertyKey): object =>
  * and breaks a caller forwarding a `TryMembers<T>` of its own, whose stray keys
  * are an `Exclude` of a generic that never simplifies. The conditional hands
  * back `unknown` whenever every key belongs to `TryMembers<T>`, which a
- * forwarded map's keys provably do. `Uninferred` keeps `M` inferred from the
+ * forwarded map's keys provably do. `NoInfer` keeps `M` inferred from the
  * map rather than the requirement — left out, a forwarded map infers `M` as `T`
  * itself.
  *
  * @template T - the object whose members are mapped
  * @template M - the member map as inferred from the call
  */
-export type StrictMembers<T extends object, M> = Uninferred<
+export type StrictMembers<T extends object, M> = NoInfer<
   keyof M extends keyof TryMembers<T>
     ? unknown
     : Record<Exclude<keyof M, keyof TryMembers<T>>, never>
 >;
-
-/**
- * Holds a type out of inference, as TypeScript 5.4's `NoInfer` does, in a form
- * older compilers read.
- *
- * The built-in would set the published typings' floor at 5.4 for every
- * consumer, decorators included, for the sake of one parameter: they compiled
- * back to 4.9 before it. Indexing a one-element tuple by a conditional the
- * compiler cannot resolve early is the long-standing way to get the same
- * deferral, and the suite's forwarded-map test fails without it.
- */
-export type Uninferred<T> = [T][T extends any ? 0 : never];

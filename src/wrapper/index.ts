@@ -3,10 +3,11 @@ import { TryHandler } from '../handler';
 import { TryManager, type TryInheritance } from '../manager';
 import { copyMetadata } from '../metadata';
 
-/** Internal. The constructor shape `@TryCatch` accepts and returns, so the wrapped class stays newable. */
-export interface TryConstruct<T extends object> {
-  new (...args: any[]): T;
-}
+/**
+ * Internal. The classes `@TryCatch` accepts: any that builds a `T`, abstract or
+ * not. A class with a private constructor is not one.
+ */
+export type TryConstruct<T extends object> = abstract new (...args: any[]) => T;
 
 /**
  * Proxy handler behind `@TryCatch`. Holds each class's manager and the

@@ -3,8 +3,6 @@
   "excludeInternal": true,
   "intentionallyNotExported": [
     "TryConstruct",
-    "StrictMembers",
-    "Uninferred",
     "MemberArguments",
     "Overloaded",
     "HandlerMatches",

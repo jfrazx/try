@@ -1,4 +1,4 @@
-import { TryClassWrapper, TryConstruct } from '../wrapper';
+import { TryClassWrapper, type TryConstruct } from '../wrapper';
 import type { TryCatchOptions } from '../interfaces';
 
 /**
@@ -12,7 +12,8 @@ import type { TryCatchOptions } from '../interfaces';
  * @template T - the decorated class, which types `instance` for a `runOnError`
  * written inside the decorator
  * @param options - defaults applied to every member registered on the class
- * @returns a class decorator returning the wrapped class
+ * @returns a class decorator returning the wrapped class, typed as the class it
+ * was given: its statics, constructor and type parameters are unchanged
  *
  * @example
  * ```ts
@@ -37,7 +38,7 @@ import type { TryCatchOptions } from '../interfaces';
  * ```
  */
 export function TryCatch<T extends object = any>(options: TryCatchOptions<T> = {}) {
-  return (klass: TryConstruct<T>): TryConstruct<T> => {
+  return <C extends TryConstruct<T>>(klass: C): C => {
     return TryClassWrapper.wrap(klass, options);
   };
 }

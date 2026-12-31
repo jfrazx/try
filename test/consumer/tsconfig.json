@@ -1,0 +1,17 @@
+{
+  // A project that installed the package, on the oldest TypeScript the README
+  // names. `@status/try` resolves through `exports` to the built declarations,
+  // and `skipLibCheck` is off so those are checked too.
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "lib": ["es2022"],
+    "module": "node16",
+    "moduleResolution": "node16",
+    "types": [],
+    "noEmit": true,
+    "skipLibCheck": false,
+    "experimentalDecorators": true
+  },
+  "include": ["index.ts"]
+}
