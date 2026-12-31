@@ -24,10 +24,22 @@ export abstract class ErrorCatcher<
    * as the member failing.
    */
   catchError(receiver: T, ...args: any[]): T[K] {
-    try {
-      const result = Reflect.apply(this.original, receiver, args);
+    return this.attempt(receiver, args, () =>
+      Reflect.apply(this.original, receiver, args),
+    );
+  }
 
-      return this.catchReturn(result, args);
+  /**
+   * The one try block every catcher runs through: `run` is what differs, and
+   * whatever it throws or returns meets the same options.
+   *
+   * @param _receiver - the object the member was reached on
+   * @param args - the arguments it was called with
+   * @param run - produces the member's value
+   */
+  protected attempt(_receiver: T, args: any[], run: () => any): any {
+    try {
+      return this.catchReturn(run(), args);
     } catch (error: any) {
       return this.onError(error as Error, args);
     }

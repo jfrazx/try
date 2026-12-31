@@ -351,6 +351,10 @@ neither can affect the other, precisely because nothing is written to the target
   afterwards is shadowed with nothing said, since the wrapper can only refuse
   names the target already had. Wrap again after mutating the target.
 
+  A getter that caches its result is the exception. Once it has stored the value
+  as an own property of the object, `.try` reads that value rather than running
+  the getter again.
+
 ## Classes you did not write
 
 `tryWrap` covers an object you were handed. A class you import and construct
