@@ -30,6 +30,11 @@
       "description": "Runs in the release job with publish rights",
       "matchFileNames": [".github/workflows/release.yml"],
       "automerge": false
+    },
+    {
+      "description": "The oldest TypeScript the README says the typings support, so raising it is a decision rather than an update",
+      "matchDepNames": ["typescript-5.4"],
+      "enabled": false
     }
   ],
   "platformAutomerge": true
