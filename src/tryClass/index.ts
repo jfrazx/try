@@ -1,4 +1,9 @@
-import type { TryCatchOptions, TryClass, TryMembers } from '../interfaces';
+import type {
+  TryCatchOptions,
+  TryClass,
+  TryMembers,
+  NarrowedMembers,
+} from '../interfaces';
 import { ForeignClassWrapper } from '../wrapper/foreignClass';
 import { registerMembers, type StrictMembers } from '../foreign';
 import { TryClassWrapper } from '../wrapper';
@@ -41,8 +46,17 @@ import { upChain } from '../helpers';
  * Each `runOnError` is typed from the class as it is for `tryWrap`, with the
  * instance type for `instance`.
  *
+ * A member's `catchIf` types the `error` its own `runOnError` reads. A guard
+ * written inline needs its parameter annotated for that,
+ * `(error: unknown): error is NotFound => …`: without the annotation TypeScript
+ * settles the type before reading the guard, and `error` stays `Error`.
+ *
  * @template C - the class being wrapped
- * @template M - the member map, which is what types `.try`
+ * @template E - each mapped member's error, as its `catchIf` narrows it. A
+ * map passed on as {@link TryMembers} resolves to the second signature, where
+ * every member's is `Error`
+ * @template _Explicit - never given. It keeps a call that writes out two type
+ * arguments, the target and the map, on the second signature
  * @param klass - the class whose instances should carry `.try`
  * @param members - the members to make catchable, each with its own options
  * @param options - defaults applied to every member in the map
@@ -68,6 +82,23 @@ import { upChain } from '../helpers';
  * client.try.connect(); // null
  * ```
  */
+export function tryClass<
+  C extends abstract new (...args: any[]) => object,
+  E,
+  _Explicit,
+>(
+  klass: C,
+  members: NarrowedMembers<InstanceType<C>, E> & StrictMembers<InstanceType<C>, E>,
+  options?: TryCatchOptions<InstanceType<C>>,
+): TryClass<C, Extract<keyof E, keyof InstanceType<C>>>;
+export function tryClass<
+  C extends abstract new (...args: any[]) => object,
+  M extends TryMembers<InstanceType<C>>,
+>(
+  klass: C,
+  members: M & StrictMembers<InstanceType<C>, M>,
+  options?: TryCatchOptions<InstanceType<C>>,
+): TryClass<C, Extract<keyof M, keyof InstanceType<C>>>;
 export function tryClass<
   C extends abstract new (...args: any[]) => object,
   M extends TryMembers<InstanceType<C>>,

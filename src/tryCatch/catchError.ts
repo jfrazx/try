@@ -23,6 +23,7 @@ import { CatchRunner, claimMember, isCaught } from '../catcher';
  *
  * @template T - the class owning the decorated member
  * @template Args - the arguments `runOnError` expects, read off its annotation
+ * @template E - the error `runOnError` reads, decided by `catchIf`
  * @param tryOptions - catching behavior for this member
  * @returns a method decorator that replaces the member's descriptor
  * @throws if the member is already caught
@@ -49,8 +50,12 @@ import { CatchRunner, claimMember, isCaught } from '../catcher';
  * example.withFallback(); // 'fallback'
  * ```
  */
-export function CatchError<T extends object = any, Args extends any[] = any[]>(
-  tryOptions?: TryOptions<Args, T>,
+export function CatchError<
+  T extends object = any,
+  Args extends any[] = any[],
+  E = Error,
+>(
+  tryOptions?: TryOptions<Args, T, E>,
 ): <M>(
   target: T,
   property: PropertyKey,
@@ -65,12 +70,14 @@ export function CatchError<T extends object = any, Args extends any[] = any[]>(
  *
  * @template T - the class owning the decorated member
  * @template K - the member the options are for
+ * @template E - the error `runOnError` reads. It is not inferred once `T` and
+ * `K` are given, so name it to match `catchIf`
  * @param tryOptions - catching behavior for this member
  * @returns a method decorator that replaces the member's descriptor
  * @throws if the member is already caught
  */
-export function CatchError<T extends object, K extends keyof T>(
-  tryOptions?: TryOptions<MemberArguments<T[K]>, T>,
+export function CatchError<T extends object, K extends keyof T, E = Error>(
+  tryOptions?: TryOptions<MemberArguments<T[K]>, T, E>,
 ): (
   target: T,
   property: K,
@@ -86,14 +93,20 @@ export function CatchError<T extends object, K extends keyof T>(
  *
  * @hidden
  */
-export function CatchError<T extends object = any, Args extends any[] = any[]>(
-  tryOptions?: TryOptions<Args, T>,
+export function CatchError<
+  T extends object = any,
+  Args extends any[] = any[],
+  E = Error,
+>(
+  tryOptions?: TryOptions<Args, T, E>,
 ): <M>(
   target: T,
   property: PropertyKey,
   descriptor: TypedPropertyDescriptor<M> & HandlerMatches<Args, M>,
 ) => PropertyDescriptor;
-export function CatchError<T extends object>(tryOptions: TryOptions = {}) {
+export function CatchError<T extends object>(
+  tryOptions: TryOptions<any, any, any> = {},
+) {
   return <K extends keyof T>(
     target: T,
     property: string | K,

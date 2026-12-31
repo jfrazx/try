@@ -34,14 +34,35 @@ export abstract class ErrorCatcher<
    * The one try block every catcher runs through: `run` is what differs, and
    * whatever it throws or returns meets the same options.
    *
+   * What {@link onError} throws is the caller's: an error `catchIf` declined,
+   * or one the predicate or `runOnError` threw itself. A `catch` that calls its
+   * handler at once throws it back into this block, where handling it again
+   * would offer the predicate its own error.
+   *
    * @param receiver - the object the member was reached on
    * @param args - the arguments it was called with
    * @param run - produces the member's value
    */
   protected attempt(receiver: T, args: any[], run: () => any): any {
+    const escaped: unknown[] = [];
+
+    const handler = (error: Error) => {
+      try {
+        return this.onError(error, receiver, args);
+      } catch (thrown) {
+        escaped.push(thrown);
+
+        throw thrown;
+      }
+    };
+
     try {
-      return this.catchReturn(run(), receiver, args);
+      return this.catchReturn(run(), handler);
     } catch (error: any) {
+      if (escaped.includes(error)) {
+        throw error;
+      }
+
       return this.onError(error as Error, receiver, args);
     }
   }
@@ -75,14 +96,12 @@ export abstract class ErrorCatcher<
    * `undefined` or `null` belongs to something else, and the caller is owed
    * what the member returned rather than nothing.
    */
-  private catchReturn(returnValue: any, receiver: T, args: any[]): any {
+  private catchReturn(returnValue: any, handler: (error: Error) => any): any {
     const attach = returnValue?.catch;
 
     if (!isFunction(attach)) {
       return returnValue;
     }
-
-    const handler = (error: Error) => this.onError(error, receiver, args);
 
     return Reflect.apply(attach, returnValue, [handler]) ?? returnValue;
   }
@@ -104,8 +123,16 @@ export abstract class ErrorCatcher<
    * `instance` is defined rather than listed with the rest, which leaves it
    * non-enumerable. A handler that logs the whole `TryError` would otherwise
    * print the object with it, and whatever that object holds.
+   *
+   * An error `catchIf` declines is thrown again before anything else runs. From
+   * the `catch` block that reaches the caller, and from a rejection handler it
+   * rejects the promise with the same error.
    */
   protected onError(error: Error, receiver: T, args: any[]): any {
+    if (!this.options.catchIf(error)) {
+      throw error;
+    }
+
     const tryError = {
       error,
       arguments: args,

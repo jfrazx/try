@@ -598,6 +598,233 @@ const forwardClass = <C extends new () => object>(
   options: TryCatchOptions,
 ) => tryClass(klass, members, options);
 
+/** An error with a field of its own: `RangeError` and `TypeError` are `Error`. */
+class Missing extends Error {
+  table!: string;
+}
+
+type Code = { code: string };
+
+const isMissing = (error: unknown): error is Missing => error instanceof Missing;
+const isCode = (error: unknown): error is Code => !!error;
+const isAnything = (error: unknown): boolean => !!error;
+
+/** Handlers written for an error no predicate has promised them. */
+const takesCode = (_tryError: TryError<any[], any, Code>): void => {};
+const takesCodeFor = (_tryError: TryError<[x: string], any, Code>): void => {};
+const takesMissing = (tryError: TryError<[limit: number], any, Missing>): string =>
+  tryError.error.table;
+
+/** What `catchIf` accepts decides the `error` a handler reads. */
+const predicates = () => {
+  class Loader {
+    @Try({ catchIf: isMissing, runOnError: ({ error }) => error.table.trim() })
+    tried(): void {}
+
+    @Catch({ catchIf: isMissing, runOnError: ({ error }) => error.table.trim() })
+    caught(): void {}
+
+    @CatchError({
+      catchIf: isMissing,
+      runOnError: ({ error }) => error.table.trim(),
+    })
+    standalone(): void {}
+
+    @CatchError({
+      catchIf: (error): error is Missing => error instanceof Missing,
+      runOnError: ({ error }) => error.table.trim(),
+    })
+    inline(): void {}
+
+    @CatchError({ catchIf: isCode, runOnError: ({ error }) => error.code.trim() })
+    coded(): void {}
+
+    @CatchError({
+      catchIf: isAnything,
+      // @ts-expect-error a yes-or-no predicate leaves it an Error
+      runOnError: ({ error }) => [error.message, error.table],
+    })
+    plain(): void {}
+
+    @CatchError<Loader, 'named', Missing>({
+      catchIf: isMissing,
+      runOnError: ({ error }) => error.table.trim(),
+    })
+    named(): void {}
+
+    @CatchError<Loader, 'unnamed'>({
+      catchIf: isMissing,
+      // @ts-expect-error without the third type argument it reads Error
+      runOnError: ({ error }) => error.table,
+    })
+    unnamed(): void {}
+
+    // @ts-expect-error the annotation alone does not decide the error type
+    @CatchError({ runOnError: takesCode })
+    annotated(): void {}
+
+    // @ts-expect-error a promise is truthy, and would catch everything
+    @CatchError({ catchIf: async () => true })
+    promised(): void {}
+  }
+
+  @TryCatch({
+    catchIf: isMissing,
+    // @ts-expect-error a member's own predicate can send it other errors
+    runOnError: ({ error }) => error.table,
+  })
+  class ClassWide {}
+
+  tryFn((x: string) => x, {
+    catchIf: isMissing,
+    runOnError: ({ error, arguments: [x] }) => error.table + x.trim(),
+  });
+
+  // @ts-expect-error the annotation alone does not decide the error type
+  tryFn((x: string) => x, { runOnError: takesCodeFor });
+
+  return [Loader, ClassWide];
+};
+
+/**
+ * A member map narrows each member by its own predicate, on both entry points
+ * that take one.
+ */
+const mappedPredicates = () => {
+  class Store {
+    read(table: string): string {
+      return table;
+    }
+
+    count(limit: number): number {
+      return limit;
+    }
+
+    ping(x: string): string {
+      return x;
+    }
+  }
+
+  const members = {
+    read: {
+      catchIf: isMissing,
+      runOnError: ({ error, arguments: [table] }: any) => [error, table],
+    },
+  };
+
+  const wrapped = tryWrap(new Store(), {
+    read: {
+      catchIf: isMissing,
+      runOnError: ({ error, arguments: [table] }) => error.table + table.trim(),
+    },
+    count: {
+      catchIf: isCode,
+      runOnError: ({ error, arguments: [limit] }) => error.code + limit.toFixed(),
+    },
+    ping: {
+      // @ts-expect-error without a predicate it reads Error
+      runOnError: ({ error }) => error.table,
+    },
+  });
+  const Wrapped = tryClass(Store, {
+    read: {
+      catchIf: isMissing,
+      runOnError: ({ error, arguments: [table] }) => error.table + table.trim(),
+    },
+    count: {
+      catchIf: isCode,
+      runOnError: ({ error, arguments: [limit] }) => error.code + limit.toFixed(),
+    },
+    ping: {
+      // @ts-expect-error without a predicate it reads Error
+      runOnError: ({ error }) => error.table,
+    },
+  });
+
+  wrapped.try.read('a').trim();
+  new Wrapped().try.count(1).toFixed();
+
+  tryWrap(new Store(), {
+    read: {
+      catchIf: (error: unknown): error is Missing => error instanceof Missing,
+      runOnError: ({ error }) => error.table.trim(),
+    },
+    count: {
+      catchIf: isAnything,
+      // @ts-expect-error a yes-or-no predicate leaves it an Error
+      runOnError: ({ error }) => [error.message, error.table],
+    },
+    ping: {
+      catchIf: (error): error is Missing => error instanceof Missing,
+      // @ts-expect-error in a map, an inline guard's parameter needs annotating
+      runOnError: ({ error }) => error.table,
+    },
+  });
+
+  // a handler annotated with a narrower error leaves its siblings narrowed
+  tryWrap(new Store(), {
+    read: { catchIf: isMissing, runOnError: ({ error }) => error.table.trim() },
+    count: { runOnError: takesMissing },
+  });
+
+  tryClass(Store, {
+    read: {
+      catchIf: (error: unknown): error is Missing => error instanceof Missing,
+      runOnError: ({ error }) => error.table.trim(),
+    },
+    count: {
+      catchIf: isAnything,
+      // @ts-expect-error a yes-or-no predicate leaves it an Error
+      runOnError: ({ error }) => [error.message, error.table],
+    },
+    ping: {
+      catchIf: (error): error is Missing => error instanceof Missing,
+      // @ts-expect-error in a map, an inline guard's parameter needs annotating
+      runOnError: ({ error }) => error.table,
+    },
+  });
+
+  // a handler annotated with a narrower error leaves its siblings narrowed
+  tryClass(Store, {
+    read: { catchIf: isMissing, runOnError: ({ error }) => error.table.trim() },
+    count: { runOnError: takesMissing },
+  });
+
+  // type arguments given by hand name the target and the map
+  tryWrap<Store, { read: TryOptions }>(new Store(), {
+    read: { runOnError: ({ error }) => error.message },
+  });
+  tryWrap<Store, TryMembers<Store>>(new Store(), {
+    read: { runOnError: ({ error }) => error.message },
+  });
+  tryClass<typeof Store, { read: TryOptions }>(Store, {
+    read: { runOnError: ({ error }) => error.message },
+  });
+  tryClass<typeof Store, TryMembers<Store>>(Store, {
+    read: { runOnError: ({ error }) => error.message },
+  });
+
+  // never called: each of these is refused at runtime too
+  const refused = () => {
+    // @ts-expect-error count is not in the map
+    void tryWrap(new Store(), members).try.count;
+    // @ts-expect-error count is not in the map
+    void new (tryClass(Store, members))().try.count;
+
+    // @ts-expect-error Store has no reed
+    tryWrap(new Store(), { read: {}, reed: {} });
+    // @ts-expect-error Store has no reed
+    tryClass(Store, { read: {}, reed: {} });
+
+    // @ts-expect-error the annotation alone does not decide the error type
+    tryWrap(new Store(), { read: { runOnError: takesCodeFor } });
+    // @ts-expect-error the annotation alone does not decide the error type
+    tryClass(Store, { read: { runOnError: takesCodeFor } });
+  };
+
+  return refused;
+};
+
 describe('handler types', () => {
   // Jest refuses a spec with no test; the compiler does the asserting
   it('should declare what the compiler checks', () => {
@@ -614,6 +841,8 @@ describe('handler types', () => {
       ),
     ).not.toThrow();
     expect(otherTarget()).toEqual([1, 1]);
+    expect(predicates).not.toThrow();
+    expect(mappedPredicates).not.toThrow();
     expect(() =>
       looseMembers({ maybe() {}, anything() {}, opaque() {}, bare() {} }, () => {}),
     ).not.toThrow();

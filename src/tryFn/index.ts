@@ -42,6 +42,7 @@ import { markWrapper } from '../handler';
  * overloaded function's `arguments` stay `any[]`.
  *
  * @template F - the function being wrapped
+ * @template E - the error `runOnError` reads, decided by `catchIf`
  * @param fn - the function to make catchable
  * @param options - what `.try` hands back, and runs, when the function throws
  * @returns the function behind a proxy carrying `.try`
@@ -61,13 +62,14 @@ import { markWrapper } from '../handler';
  * parse.try('{"a":"b"}'); // { a: 'b' }
  * ```
  */
-export function tryFn<F extends (...args: any[]) => any>(
+export function tryFn<F extends (...args: any[]) => any, E = Error>(
   fn: F,
   options?: TryOptions<
     // `Parameters` of an `any` function is `unknown[]`, where a handler was
     // given `any[]` before, and of an overloaded one the last overload's alone.
     0 extends 1 & F ? any[] : true extends Overloaded<F> ? any[] : Parameters<F>,
-    ThisParameterType<F>
+    ThisParameterType<F>,
+    E
   >,
 ): TryFn<F> {
   rejectNonFunction(fn);

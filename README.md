@@ -83,7 +83,8 @@ that line is doing and how it scales past one method.
 ### `@Catch`
 
 `@Catch()` always catches. Every call to the member is covered — a direct call
-just as much as one through `.try`.
+just as much as one through `.try`. "Always" is about which calls are covered;
+which errors are caught is still [`catchIf`](#catchif)'s to decide.
 
 ```ts
 import { TryCatch, Catch, type TryCatchExtension } from '@status/try';
@@ -547,8 +548,8 @@ parse.try('nope'); // {}
 parse.try('{"a":"b"}'); // { a: 'b' }
 ```
 
-The second argument is a single `TryOptions` — `returnOnError` and `runOnError`
-— since there are no members to give options of their own. The semantics are
+The second argument is a single `TryOptions` — `returnOnError`, `runOnError`
+and `catchIf` — since there are no members to give options of their own. The semantics are
 `.try`'s as everywhere else: a direct call keeps throwing, and the call through
 `.try` is what catches.
 
@@ -750,7 +751,8 @@ metadata on the decorated class only, and a framework that looks it up through
 
 ## Options
 
-`@Try()`, `@Catch()` and `@CatchError()` all take the same two options.
+`@Try()`, `@Catch()` and `@CatchError()` all take the same options, and so does
+each member of a `tryWrap` or `tryClass` map, and `tryFn`.
 
 ### `returnOnError`
 
@@ -768,6 +770,77 @@ class Config {
 
 new Config().parse('not json'); // {}
 ```
+
+### `catchIf`
+
+A predicate deciding which errors are caught. Without one, everything is.
+
+```ts
+import { CatchError } from '@status/try';
+
+const isRangeError = (error: unknown): error is RangeError =>
+  error instanceof RangeError;
+
+class Locale {
+  @CatchError({ catchIf: isRangeError, returnOnError: false })
+  isWellFormed(tag: string): boolean {
+    return Intl.getCanonicalLocales(tag).length === 1;
+  }
+}
+
+new Locale().isWellFormed('not a tag'); // false
+```
+
+It runs first, with whatever was thrown, which need not be an `Error`. For an
+error it declines, nothing else happens: `runOnError` is not called,
+`returnOnError` is not applied, and the error propagates unchanged. A rejected
+promise rejects with it. If the predicate itself throws, that error propagates
+instead.
+
+It can be set class-wide, on `@TryCatch()` or as the third argument of `tryWrap`
+and `tryClass`. A member's own wins, so `catchIf: () => true` opts a member out.
+
+A type guard also types the `error` a member's `runOnError` reads:
+
+```ts
+import { tryFn } from '@status/try';
+
+class MissingTableError extends Error {
+  constructor(readonly table: string) {
+    super(`no table ${table}`);
+  }
+}
+
+const read = tryFn(
+  (table: string): string[] => {
+    throw new MissingTableError(table);
+  },
+  {
+    catchIf: (error): error is MissingTableError =>
+      error instanceof MissingTableError,
+    returnOnError: [],
+    runOnError: ({ error }) => {
+      console.warn(error.table);
+    },
+  },
+);
+
+read.try('ledger'); // [], after warning "ledger"
+```
+
+A plain `boolean` predicate leaves it `Error`. Three other cases need a word:
+
+- In a `tryWrap` or `tryClass` map, a guard written inline needs its parameter
+  annotated: `(error: unknown): error is MissingTableError => …`. Without the
+  annotation `error` stays `Error`.
+- On a decorator given the class and member name, TypeScript can't infer the
+  error type, so name it third: `@CatchError<Loader, 'load', MissingTableError>`.
+  It isn't checked against `catchIf`.
+- A class-wide `runOnError` reads `Error` whatever the class-wide `catchIf` is,
+  since a member's own predicate can send it other errors.
+
+As with any handler, TypeScript accepts one annotated with a narrower error type
+than it will be given. Let `catchIf` do the typing.
 
 ### `runOnError`
 
@@ -797,15 +870,16 @@ It receives a `TryError`:
 
 | Field           | Type       |                                        |
 | --------------- | ---------- | -------------------------------------- |
-| `error`         | `Error`    | what was thrown                        |
+| `error`         | `E`        | what was thrown                        |
 | `property`      | `string`   | the method or accessor that threw      |
 | `arguments`     | `Args`     | the arguments it was called with       |
 | `returnOnError` | `any`      | the configured fallback, for reference |
 | `instance`      | `Instance` | the object the member was called on    |
 
-`Args` and `Instance` are the type parameters of `TryError<Args, Instance>`,
-`any[]` and `any` unless something types them — see
-[Typed `arguments` and `instance`](#typed-arguments-and-instance).
+`Args`, `Instance` and `E` are the type parameters of
+`TryError<Args, Instance, E>`: `any[]`, `any` and `Error` unless something types
+them. See [Typed `arguments` and `instance`](#typed-arguments-and-instance) for
+the first two, and [`catchIf`](#catchif) for the third.
 
 **A value returned from `runOnError` wins.** The resolution order is the
 callback's return, then `returnOnError`, then `null` — so returning nothing (or
@@ -951,8 +1025,8 @@ second, since TypeScript leaves it out of the names the first can take.
 
 ### Class-wide defaults
 
-`@TryCatch()` accepts a `runOnError` that applies to every decorated member of
-the class. Per-method options take precedence.
+`@TryCatch()` accepts a `runOnError` and a `catchIf` that apply to every
+decorated member of the class. Per-method options take precedence.
 
 ```ts
 import { TryCatch, Try, type TryError } from '@status/try';
@@ -975,8 +1049,8 @@ class Config {
 }
 ```
 
-Note that `@TryCatch()` takes **only** `runOnError`. `returnOnError` is a
-per-member decision and has no class-wide form.
+Note that `@TryCatch()` takes **only** `runOnError` and `catchIf`.
+`returnOnError` is a per-member decision and has no class-wide form.
 
 ## Subclassing
 
@@ -1143,26 +1217,26 @@ What `runOnError` receives can be typed from the member as well — see
 
 ## Exports
 
-| Export              |                                                            |
-| ------------------- | ---------------------------------------------------------- |
-| `TryCatch`          | class decorator; installs the `.try` map                   |
-| `Try`               | catches only through `.try`                                |
-| `Catch`             | always catches; registered on the class, so also on `.try` |
-| `CatchError`        | always catches; standalone                                 |
-| `tryWrap`           | makes members of an object you did not declare catchable   |
-| `tryClass`          | does the same for every instance of a class                |
-| `tryFn`             | makes a bare function catchable through `.try`             |
-| `TryOptions`        | `returnOnError`, `runOnError`; `<Args, Instance>`          |
-| `TryMembers`        | the member map `tryWrap` and `tryClass` take               |
-| `TryClass`          | the class `tryClass` returns                               |
-| `TryFn`             | the function `tryFn` returns                               |
-| `TryCatchOptions`   | `runOnError`; `<Instance>`                                 |
-| `TryError`          | what `runOnError` receives; `<Args, Instance>`             |
-| `TryCatchExtension` | the `.try` + `getTryManager()` shape                       |
-| `Tryable`           | `T & TryCatchExtension<T, K>`                              |
-| `TryMethods`        | `getTryManager()`                                          |
-| `TryProperties`     | the shape of the `.try` map                                |
-| `TryManager`        | what `getTryManager()` returns                             |
+| Export              |                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------- |
+| `TryCatch`          | class decorator; installs the `.try` map                                        |
+| `Try`               | catches only through `.try`                                                     |
+| `Catch`             | always catches; registered on the class, so also on `.try`                      |
+| `CatchError`        | always catches; standalone                                                      |
+| `tryWrap`           | makes members of an object you did not declare catchable                        |
+| `tryClass`          | does the same for every instance of a class                                     |
+| `tryFn`             | makes a bare function catchable through `.try`                                  |
+| `TryOptions`        | `returnOnError`, `runOnError`, `catchIf`; type parameters `<Args, Instance, E>` |
+| `TryMembers`        | the member map `tryWrap` and `tryClass` take                                    |
+| `TryClass`          | the class `tryClass` returns                                                    |
+| `TryFn`             | the function `tryFn` returns                                                    |
+| `TryCatchOptions`   | `runOnError`, `catchIf`; `<Instance>`                                           |
+| `TryError`          | what `runOnError` receives; `<Args, Instance, E>`                               |
+| `TryCatchExtension` | the `.try` + `getTryManager()` shape                                            |
+| `Tryable`           | `T & TryCatchExtension<T, K>`                                                   |
+| `TryMethods`        | `getTryManager()`                                                               |
+| `TryProperties`     | the shape of the `.try` map                                                     |
+| `TryManager`        | what `getTryManager()` returns                                                  |
 
 Generated API documentation lives in `docs/api` after `npm run docs`.
 
