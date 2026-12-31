@@ -771,6 +771,10 @@ class Config {
 new Config().parse('not json'); // {}
 ```
 
+`returnOnError: undefined` still hands back `null`. For an `undefined`
+fallback, use `returnOnError: asIs(undefined)`, described
+[below](#runonerror).
+
 ### `catchIf`
 
 A predicate deciding which errors are caught. Without one, everything is.
@@ -902,6 +906,29 @@ class Config {
 
 new Config().parse('not json'); // 'malformed' -- the callback's return wins
 ```
+
+To choose `null` or `undefined` on purpose, wrap it in `asIs`:
+
+```ts
+import { asIs, tryFn } from '@status/try';
+
+const parse = tryFn(JSON.parse, {
+  returnOnError: {},
+  runOnError: ({ error }) =>
+    error instanceof SyntaxError ? asIs(undefined) : undefined,
+});
+
+parse.try('nope'); // undefined, not {}
+```
+
+`asIs` works in `returnOnError` too, and from an `async` handler, where what the
+promise resolves to is unwrapped. On a synchronous member that has to be an
+ordinary promise, which an `async` handler's is. A `Promise` subclass, a promise
+with properties of its own, and one from another library or realm are handed
+back untouched, `cancel()` and all.
+
+Note that an `async` handler's promise already replaces `returnOnError`, even
+when it resolves to nothing ([#147](https://github.com/jfrazx/try/issues/147)).
 
 ### `instance`
 
@@ -1219,6 +1246,8 @@ What `runOnError` receives can be typed from the member as well — see
 
 | Export              |                                                                                 |
 | ------------------- | ------------------------------------------------------------------------------- |
+| `asIs`              | hands a `null` or `undefined` back on purpose                                   |
+| `AsIs`              | what `asIs` returns; `<V>`                                                      |
 | `TryCatch`          | class decorator; installs the `.try` map                                        |
 | `Try`               | catches only through `.try`                                                     |
 | `Catch`             | always catches; registered on the class, so also on `.try`                      |

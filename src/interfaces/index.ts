@@ -295,7 +295,8 @@ interface SharedOptions<Args extends any[], Instance, E = Error> {
    * `undefined` is handed to the caller in place of `returnOnError`. Mind
    * implicit arrow returns: `({ error }) => logger.warn(error)` returns
    * whatever `logger.warn` returns, quietly replacing the configured fallback.
-   * Give the handler a block body to run it purely as a side effect.
+   * Give the handler a block body to run it purely as a side effect. To hand
+   * back `null` or `undefined` on purpose, return them wrapped in {@link asIs}.
    *
    * @param tryError - what threw, where, and what would otherwise be returned
    * @returns a replacement for `returnOnError`, or `null`/`undefined` to leave it alone
@@ -340,7 +341,8 @@ export interface TryOptions<
 > extends SharedOptions<Args, Instance, E> {
   /**
    * Value a caught member yields in place of throwing. Defaults to `null`, and
-   * a non-nullish return from `runOnError` takes precedence over it.
+   * a non-nullish return from `runOnError` takes precedence over it. For an
+   * `undefined` fallback, wrap it: `asIs(undefined)`. See {@link asIs}.
    */
   returnOnError?: any;
 }

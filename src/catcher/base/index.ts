@@ -3,6 +3,7 @@ import type { TryError } from '../../interfaces';
 import type { OptionsContainer } from '../../options';
 import { copyMetadata, copyOwnProperties } from '../../metadata';
 import { isFunction } from '../../helpers';
+import { unwrapAsIs, unwrapHandled } from '../../asIs';
 
 /** Runs a decorated member inside try/catch and applies the resolved options to whatever it throws or returns. */
 export abstract class ErrorCatcher<
@@ -63,7 +64,7 @@ export abstract class ErrorCatcher<
         throw error;
       }
 
-      return this.onError(error as Error, receiver, args);
+      return unwrapHandled(this.onError(error as Error, receiver, args));
     }
   }
 
@@ -95,6 +96,11 @@ export abstract class ErrorCatcher<
    * in place. A promise's `catch` always hands back a promise; one answering
    * `undefined` or `null` belongs to something else, and the caller is owed
    * what the member returned rather than nothing.
+   *
+   * The handler unwraps {@link asIs}. A promise waits for whatever its handler
+   * returns, so there any promise or thenable can be waited for first: the
+   * caller gets the member's promise either way. Anything else might hand the
+   * handler's result straight to the caller, as a synchronous throw does.
    */
   private catchReturn(returnValue: any, handler: (error: Error) => any): any {
     const attach = returnValue?.catch;
@@ -103,7 +109,12 @@ export abstract class ErrorCatcher<
       return returnValue;
     }
 
-    return Reflect.apply(attach, returnValue, [handler]) ?? returnValue;
+    const unwrapping =
+      returnValue instanceof Promise
+        ? async (error: Error) => unwrapAsIs(await handler(error))
+        : (error: Error) => unwrapHandled(handler(error));
+
+    return Reflect.apply(attach, returnValue, [unwrapping]) ?? returnValue;
   }
 
   get alwaysCatch(): boolean {
@@ -127,6 +138,9 @@ export abstract class ErrorCatcher<
    * An error `catchIf` declines is thrown again before anything else runs. From
    * the `catch` block that reaches the caller, and from a rejection handler it
    * rejects the promise with the same error.
+   *
+   * What comes back may still be wrapped in {@link asIs}. How it is unwrapped
+   * depends on what the caller is waiting on, so that is left to whoever called.
    */
   protected onError(error: Error, receiver: T, args: any[]): any {
     if (!this.options.catchIf(error)) {
