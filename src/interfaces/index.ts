@@ -185,6 +185,9 @@ export interface TryMethods<T extends object, K extends keyof T> {
  * on {@link TryOptions}, because a single fallback value rarely suits every
  * member of a class.
  *
+ * @template Instance - the object `runOnError` reads as `instance`. The handler
+ * serves every member, so its `arguments` stay `any[]`.
+ *
  * @example
  * ```ts
  * import { TryCatch, Try, type TryCatchExtension } from '@status/try';
@@ -204,10 +207,16 @@ export interface TryMethods<T extends object, K extends keyof T> {
  * new Loader().try.load(); // null, after the warning
  * ```
  */
-export interface TryCatchOptions extends SharedOptions {}
+export interface TryCatchOptions<Instance = any> extends SharedOptions<
+  any[],
+  Instance
+> {}
 
 /**
  * The description of a caught error, handed to `runOnError`.
+ *
+ * @template Args - the arguments of the member that threw
+ * @template Instance - the object that member was called on
  *
  * @example
  * ```ts
@@ -226,7 +235,7 @@ export interface TryCatchOptions extends SharedOptions {}
  * new Loader().load(); // null, after warning "load: nope"
  * ```
  */
-export interface TryError {
+export interface TryError<Args extends any[] = any[], Instance = any> {
   /** The error the member threw. */
   error: Error;
   /**
@@ -235,7 +244,7 @@ export interface TryError {
    */
   property: string;
   /** Arguments the member was called with, in the order they were passed. */
-  arguments: any[];
+  arguments: Args;
   /** The configured fallback, before `runOnError` has had its chance to replace it. */
   returnOnError: any;
   /**
@@ -246,14 +255,14 @@ export interface TryError {
    * It is not enumerable, so logging or spreading a `TryError` leaves it out.
    * Inside a constructor it may be only partly built.
    */
-  readonly instance: any;
+  readonly instance: Instance;
 }
 
 /**
  * Options common to the class-wide and per-member forms. Not exported; its
  * members surface on {@link TryCatchOptions} and {@link TryOptions}.
  */
-interface SharedOptions {
+interface SharedOptions<Args extends any[], Instance> {
   /**
    * Runs when a member throws — logging, metrics — called with the
    * {@link TryError} before the fallback value is handed back.
@@ -267,7 +276,7 @@ interface SharedOptions {
    * @param tryError - what threw, where, and what would otherwise be returned
    * @returns a replacement for `returnOnError`, or `null`/`undefined` to leave it alone
    */
-  runOnError?(tryError: TryError): any;
+  runOnError?(tryError: TryError<Args, Instance>): any;
 }
 
 /**
@@ -280,6 +289,9 @@ interface SharedOptions {
  *
  * An `async` member yields a `Promise` of that value, not the value itself —
  * `await` it before comparing.
+ *
+ * @template Args - the arguments `runOnError` reads
+ * @template Instance - the object `runOnError` reads as `instance`
  *
  * @example
  * ```ts
@@ -295,7 +307,10 @@ interface SharedOptions {
  * new Loader().list(); // []
  * ```
  */
-export interface TryOptions extends SharedOptions {
+export interface TryOptions<
+  Args extends any[] = any[],
+  Instance = any,
+> extends SharedOptions<Args, Instance> {
   /**
    * Value a caught member yields in place of throwing. Defaults to `null`, and
    * a non-nullish return from `runOnError` takes precedence over it.
@@ -354,8 +369,73 @@ export interface TryOptions extends SharedOptions {
  * ```
  */
 export type TryMembers<T extends object> = {
-  [K in Exclude<keyof T, keyof typeof Object.prototype>]?: TryOptions;
+  [K in Exclude<keyof T, keyof typeof Object.prototype>]?: TryOptions<
+    MemberArguments<T[K]>,
+    T
+  >;
 };
+
+/**
+ * Internal. Whether a function's last two overloads take different parameters.
+ *
+ * Each signature here is matched with one of the function's, from the last
+ * back. A function with only one leaves the first with nothing to match, which
+ * TypeScript 6 answers by repeating the one there is and 4.9 by `unknown[]` or
+ * by not matching at all. None of those is an overload.
+ */
+export type Overloaded<M> = M extends {
+  (...args: infer A): any;
+  (...args: infer B): any;
+}
+  ? unknown[] extends A
+    ? false
+    : [A, B] extends [B, A]
+      ? false
+      : true
+  : false;
+
+/**
+ * Internal. A member's parameters; a getter has none. A getter that returns a
+ * function reads as that function, since the types cannot tell it from a
+ * method.
+ *
+ * An overloaded member keeps `any[]`: inference reads the last overload alone,
+ * and the call that threw may have been to another.
+ */
+export type MemberArguments<M> = unknown extends M
+  ? any[]
+  : [Extract<M, Function>] extends [never]
+    ? []
+    : true extends Overloaded<M>
+      ? any[]
+      : Extract<M, Function> extends (...args: infer A) => any
+        ? A
+        : any[];
+
+/**
+ * Internal. Refuses a member whose parameters do not begin with the handler's,
+ * for a decorator that was not told which member it is on. Intersected with the
+ * descriptor, it asks nothing of one that matches, and of any other a property
+ * no descriptor has, whose name is what the compiler then reports.
+ *
+ * Beginning with them is enough: a handler often needs only the first argument.
+ * One annotated with an array or a rest names every argument, so there the
+ * whole list has to match. Adding `...any[]` to it would swallow the rest.
+ *
+ * A handler that takes anything is let through first, without looking at the
+ * member: where the member's parameters are a type parameter of its class, a
+ * question about them stays open and nothing is assignable to it. An overloaded
+ * member is let through too, having no one list to compare.
+ */
+export type HandlerMatches<Args extends any[], M> = unknown[] extends Args
+  ? unknown
+  : true extends Overloaded<M>
+    ? unknown
+    : MemberArguments<M> extends (
+          number extends Args['length'] ? Args : [...Args, ...any[]]
+        )
+      ? unknown
+      : { 'runOnError expects other arguments than the member takes': Args };
 
 /**
  * Internal. One decorated member, queued at decoration time for registration

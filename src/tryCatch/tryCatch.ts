@@ -9,7 +9,8 @@ import type { TryCatchOptions } from '../interfaces';
  * merge the class with {@link TryCatchExtension} to type `.try` and
  * `getTryManager()`.
  *
- * @template T - the decorated class
+ * @template T - the decorated class, which types `instance` for a `runOnError`
+ * written inside the decorator
  * @param options - defaults applied to every member registered on the class
  * @returns a class decorator returning the wrapped class
  *
@@ -35,7 +36,7 @@ import type { TryCatchOptions } from '../interfaces';
  * config.try.parse(); // null, after the warning
  * ```
  */
-export function TryCatch<T extends object>(options: TryCatchOptions = {}) {
+export function TryCatch<T extends object = any>(options: TryCatchOptions<T> = {}) {
   return (klass: TryConstruct<T>): TryConstruct<T> => {
     return TryClassWrapper.wrap(klass, options);
   };

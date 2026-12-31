@@ -1,5 +1,12 @@
 {
   "$schema": "https://typedoc.org/schema.json",
   "excludeInternal": true,
-  "intentionallyNotExported": ["TryConstruct", "StrictMembers"]
+  "intentionallyNotExported": [
+    "TryConstruct",
+    "StrictMembers",
+    "Uninferred",
+    "MemberArguments",
+    "Overloaded",
+    "HandlerMatches"
+  ]
 }
