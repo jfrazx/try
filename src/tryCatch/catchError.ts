@@ -1,4 +1,4 @@
-import type { TryOptions } from '../interfaces';
+import type { HandlerMatches, MemberArguments, TryOptions } from '../interfaces';
 import { CatchRunner, claimMember, isCaught } from '../catcher';
 
 /**
@@ -15,7 +15,14 @@ import { CatchRunner, claimMember, isCaught } from '../catcher';
  * first one records is what lets that be rejected as the class is defined, and
  * it holds however many unrelated decorators stand between the two.
  *
+ * With no type arguments, `runOnError` is checked against the member: one
+ * annotated with arguments the member does not take is refused. With the class
+ * alone that check is skipped. Name the member too, as in
+ * `@CatchError<Example, 'method'>`, to have `arguments` and `instance` typed for
+ * you.
+ *
  * @template T - the class owning the decorated member
+ * @template Args - the arguments `runOnError` expects, read off its annotation
  * @param tryOptions - catching behavior for this member
  * @returns a method decorator that replaces the member's descriptor
  * @throws if the member is already caught
@@ -42,6 +49,50 @@ import { CatchRunner, claimMember, isCaught } from '../catcher';
  * example.withFallback(); // 'fallback'
  * ```
  */
+export function CatchError<T extends object = any, Args extends any[] = any[]>(
+  tryOptions?: TryOptions<Args, T>,
+): <M>(
+  target: T,
+  property: PropertyKey,
+  descriptor: TypedPropertyDescriptor<M> & HandlerMatches<Args, M>,
+) => PropertyDescriptor;
+/**
+ * {@link CatchError} for a named member, which types `arguments` and `instance`
+ * from it without annotating `runOnError`. A method of another name is refused.
+ *
+ * A `private` member is not in `keyof T`, so annotate the handler for one
+ * instead.
+ *
+ * @template T - the class owning the decorated member
+ * @template K - the member the options are for
+ * @param tryOptions - catching behavior for this member
+ * @returns a method decorator that replaces the member's descriptor
+ * @throws if the member is already caught
+ */
+export function CatchError<T extends object, K extends keyof T>(
+  tryOptions?: TryOptions<MemberArguments<T[K]>, T>,
+): (
+  target: T,
+  property: K,
+  // not `TypedPropertyDescriptor<T[K]>`: it is invariant in the member's type,
+  // and `T[K]` has already replaced a method's `this`, so one returning `this`
+  // would be refused. `target` and `property` are what name the member.
+  descriptor: PropertyDescriptor,
+) => PropertyDescriptor;
+/**
+ * The first signature again. `ReturnType` and `Parameters` read a function's
+ * last signature, and without this one they would read the named form, which
+ * with no member to name takes none.
+ *
+ * @hidden
+ */
+export function CatchError<T extends object = any, Args extends any[] = any[]>(
+  tryOptions?: TryOptions<Args, T>,
+): <M>(
+  target: T,
+  property: PropertyKey,
+  descriptor: TypedPropertyDescriptor<M> & HandlerMatches<Args, M>,
+) => PropertyDescriptor;
 export function CatchError<T extends object>(tryOptions: TryOptions = {}) {
   return <K extends keyof T>(
     target: T,

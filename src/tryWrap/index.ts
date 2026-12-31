@@ -9,6 +9,7 @@ import {
   rejectReservedNames,
   rejectWrapper,
   type StrictMembers,
+  type Uninferred,
 } from '../foreign';
 
 /**
@@ -34,6 +35,10 @@ import {
  * member included. A member the target's type leaves out is reached by
  * correcting the type — an augmentation, or a target widened at the call — not
  * by loosening the map; see {@link TryMembers}.
+ *
+ * Each `runOnError` is typed from `target`: a member's own reads its
+ * `arguments` and `instance`, the one in `options` `instance` alone, since it
+ * serves every member.
  *
  * @template T - the object being wrapped
  * @template M - the member map, which is what types `.try`
@@ -62,7 +67,7 @@ import {
 export function tryWrap<T extends object, M extends TryMembers<T>>(
   target: T,
   members: M & StrictMembers<T, M>,
-  options: TryCatchOptions = {},
+  options: TryCatchOptions<Uninferred<T>> = {},
 ): Tryable<T, Extract<keyof M, keyof T>> {
   type K = Extract<keyof M, keyof T>;
 

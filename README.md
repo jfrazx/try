@@ -351,6 +351,10 @@ neither can affect the other, precisely because nothing is written to the target
   afterwards is shadowed with nothing said, since the wrapper can only refuse
   names the target already had. Wrap again after mutating the target.
 
+  A getter that caches its result is the exception. Once it has stored the value
+  as an own property of the object, `.try` reads that value rather than running
+  the getter again.
+
 ## Classes you did not write
 
 `tryWrap` covers an object you were handed. A class you import and construct
@@ -696,6 +700,10 @@ Members must also be instance members. A static is handed the constructor rather
 than the prototype, so it never reaches the registry `@TryCatch()` builds —
 `@CatchError()` is the one to reach for there, since it needs no registry.
 
+A static method or field on a `@TryCatch` class is currently a type error,
+TS1270, though it works when run. Until that is fixed, put
+`// @ts-expect-error` on the line above `@TryCatch()`.
+
 ## Other decorators
 
 A caught method or getter is replaced by a wrapper, and a wrapped class or
@@ -787,12 +795,17 @@ new Config().parse('not json'); // {} -- runOnError returned nothing
 
 It receives a `TryError`:
 
-| Field           | Type     |                                        |
-| --------------- | -------- | -------------------------------------- |
-| `error`         | `Error`  | what was thrown                        |
-| `property`      | `string` | the method or accessor that threw      |
-| `arguments`     | `any[]`  | the arguments it was called with       |
-| `returnOnError` | `any`    | the configured fallback, for reference |
+| Field           | Type       |                                        |
+| --------------- | ---------- | -------------------------------------- |
+| `error`         | `Error`    | what was thrown                        |
+| `property`      | `string`   | the method or accessor that threw      |
+| `arguments`     | `Args`     | the arguments it was called with       |
+| `returnOnError` | `any`      | the configured fallback, for reference |
+| `instance`      | `Instance` | the object the member was called on    |
+
+`Args` and `Instance` are the type parameters of `TryError<Args, Instance>`,
+`any[]` and `any` unless something types them — see
+[Typed `arguments` and `instance`](#typed-arguments-and-instance).
 
 **A value returned from `runOnError` wins.** The resolution order is the
 callback's return, then `returnOnError`, then `null` — so returning nothing (or
@@ -815,6 +828,126 @@ class Config {
 
 new Config().parse('not json'); // 'malformed' -- the callback's return wins
 ```
+
+### `instance`
+
+Inside a handler `this` is not the object, so `instance` carries it. That is how
+a handler uses an injected logger:
+
+```ts
+import { CatchError } from '@status/try';
+
+class Notifier {
+  constructor(private readonly logger: Pick<Console, 'warn'>) {}
+
+  @CatchError<Notifier>({
+    runOnError: ({ instance, error }) => {
+      instance.logger.warn(error.message);
+    },
+  })
+  notify(message: string): void {
+    throw new Error(`cannot send ${message}`);
+  }
+}
+
+new Notifier(console).notify('hello'); // null, after the warning
+```
+
+Under `tryWrap` it is the target rather than the wrapper, and under `tryClass`
+the object the class built, even when that is handed out behind a proxy. Under
+`tryFn` it is the `this` the call provides, so `undefined` for `parse.try(x)`.
+For a static it is the class.
+
+It isn't enumerable, so logging or spreading the whole `TryError` leaves it
+out. Destructuring still reads it.
+
+A few things to watch for:
+
+- A member called from a constructor may hand over an instance that isn't
+  finished. A handler that relies on a field not yet set can throw, and that
+  error reaches the caller.
+- On a `@TryCatch` class it is the library's proxy, so a `#private` field can't
+  be read through it.
+- Calling an always-catching member from its own handler recurses, since the
+  call is caught and runs the handler again.
+
+### Typed `arguments` and `instance`
+
+`tryFn`, `tryWrap` and `tryClass` type both from what they wrap, with nothing to
+annotate:
+
+```ts
+const parse = tryFn(JSON.parse, {
+  runOnError: ({ arguments: [text] }) => {
+    console.warn(`cannot parse ${text.slice(0, 20)}`);
+  },
+});
+```
+
+The class-wide handler in the third argument of `tryWrap` and `tryClass` serves
+every member, so `instance` is typed and `arguments` stays `any[]`. Under
+`tryFn`, `instance` is the `this` the function declares, and `unknown` when it
+declares none.
+
+A decorator can't see the member from inside its own arguments, so there are two
+ways to tell it. Name the member, or annotate the handler:
+
+```ts
+import { CatchError, type TryError } from '@status/try';
+
+interface NotifyEvent {
+  id: string;
+}
+
+class Notifier {
+  constructor(private readonly logger: Pick<Console, 'warn'>) {}
+
+  // the member is named, so there is nothing to annotate
+  @CatchError<Notifier, 'notify'>({
+    runOnError: ({ arguments: [event], instance }) => {
+      instance.logger.warn(`${event.id} not sent`);
+    },
+  })
+  notify(event: NotifyEvent): void {
+    throw new Error(`no route for ${event.id}`);
+  }
+
+  resend(event: NotifyEvent): void {
+    this.deliver(event);
+  }
+
+  // the handler is annotated, and checked against the member
+  @CatchError({
+    runOnError: ({ arguments: [event] }: TryError<[NotifyEvent]>) => {
+      console.warn(`${event.id} not delivered`);
+    },
+  })
+  private deliver(event: NotifyEvent): void {
+    throw new Error(`cannot deliver ${event.id}`);
+  }
+}
+```
+
+`@Try()` and `@Catch()` take the same two forms. A `private` method needs the
+second, since TypeScript leaves it out of the names the first can take.
+
+- A handler may name only the first few parameters. `TryError<[NotifyEvent]>`
+  fits `notify(event: NotifyEvent, urgent: boolean)`. A parameter it does name
+  that is removed, made optional or given another type is a compile error. An
+  array, such as `TryError<string[]>`, has to fit every parameter.
+- Naming the class alone, `@CatchError<Notifier>`, types `instance` but leaves a
+  wrongly annotated handler unreported: given one type argument, TypeScript
+  doesn't infer the rest.
+- A getter's `arguments` are `[]`. A getter that returns a function is the
+  exception: it shows that function's parameters, since the types can't tell it
+  from a method.
+- An overloaded member or function keeps `any[]`, and an annotated handler isn't
+  checked against it. TypeScript reads only the last overload, which may not be
+  the one that was called.
+- Where a method's rest parameter is a type parameter of its class, as in
+  `emit(name: string, ...args: A)`, an annotated handler may be refused even
+  when it fits. Name the member instead: `@CatchError<Emitter<any>, 'emit'>`.
+- The class-wide `runOnError` of `@TryCatch()` keeps `any[]`.
 
 ### Class-wide defaults
 
@@ -1005,6 +1138,9 @@ where an intersection reads better than a merged interface.
 `tryWrap` needs none of this, because a function can change its return type —
 see [Objects you did not declare](#objects-you-did-not-declare).
 
+What `runOnError` receives can be typed from the member as well — see
+[Typed `arguments` and `instance`](#typed-arguments-and-instance).
+
 ## Exports
 
 | Export              |                                                            |
@@ -1016,12 +1152,12 @@ see [Objects you did not declare](#objects-you-did-not-declare).
 | `tryWrap`           | makes members of an object you did not declare catchable   |
 | `tryClass`          | does the same for every instance of a class                |
 | `tryFn`             | makes a bare function catchable through `.try`             |
-| `TryOptions`        | `returnOnError`, `runOnError`                              |
+| `TryOptions`        | `returnOnError`, `runOnError`; `<Args, Instance>`          |
 | `TryMembers`        | the member map `tryWrap` and `tryClass` take               |
 | `TryClass`          | the class `tryClass` returns                               |
 | `TryFn`             | the function `tryFn` returns                               |
-| `TryCatchOptions`   | `runOnError`                                               |
-| `TryError`          | what `runOnError` receives                                 |
+| `TryCatchOptions`   | `runOnError`; `<Instance>`                                 |
+| `TryError`          | what `runOnError` receives; `<Args, Instance>`             |
 | `TryCatchExtension` | the `.try` + `getTryManager()` shape                       |
 | `Tryable`           | `T & TryCatchExtension<T, K>`                              |
 | `TryMethods`        | `getTryManager()`                                          |

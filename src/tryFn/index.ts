@@ -1,4 +1,4 @@
-import type { TryFn, TryOptions } from '../interfaces';
+import type { Overloaded, TryFn, TryOptions } from '../interfaces';
 import { rejectReservedNames, rejectWrapper } from '../foreign';
 import { Handle } from '../handler/rules/interfaces';
 import { CatchRunner } from '../catcher';
@@ -37,6 +37,10 @@ import { markWrapper } from '../handler';
  * invoked without 'new'" error, which the direct call throws first; wrap it
  * with {@link tryClass} instead.
  *
+ * A `runOnError` here has `arguments` typed from the function's parameters,
+ * and `instance` from the `this` it declares, `unknown` without one. An
+ * overloaded function's `arguments` stay `any[]`.
+ *
  * @template F - the function being wrapped
  * @param fn - the function to make catchable
  * @param options - what `.try` hands back, and runs, when the function throws
@@ -59,7 +63,12 @@ import { markWrapper } from '../handler';
  */
 export function tryFn<F extends (...args: any[]) => any>(
   fn: F,
-  options?: TryOptions,
+  options?: TryOptions<
+    // `Parameters` of an `any` function is `unknown[]`, where a handler was
+    // given `any[]` before, and of an overloaded one the last overload's alone.
+    0 extends 1 & F ? any[] : true extends Overloaded<F> ? any[] : Parameters<F>,
+    ThisParameterType<F>
+  >,
 ): TryFn<F> {
   rejectNonFunction(fn);
   rejectWrapper('tryFn', fn);

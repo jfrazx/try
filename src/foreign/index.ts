@@ -288,4 +288,4 @@ export type StrictMembers<T extends object, M> = Uninferred<
  * compiler cannot resolve early is the long-standing way to get the same
  * deferral, and the suite's forwarded-map test fails without it.
  */
-type Uninferred<T> = [T][T extends any ? 0 : never];
+export type Uninferred<T> = [T][T extends any ? 0 : never];

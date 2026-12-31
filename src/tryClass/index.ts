@@ -38,6 +38,9 @@ import { upChain } from '../helpers';
  * with `ConstructorParameters<typeof Original>`, and for an abstract class
  * write it `abstract new`, or the result becomes constructible.
  *
+ * Each `runOnError` is typed from the class as it is for `tryWrap`, with the
+ * instance type for `instance`.
+ *
  * @template C - the class being wrapped
  * @template M - the member map, which is what types `.try`
  * @param klass - the class whose instances should carry `.try`
@@ -71,7 +74,7 @@ export function tryClass<
 >(
   klass: C,
   members: M & StrictMembers<InstanceType<C>, M>,
-  options: TryCatchOptions = {},
+  options: TryCatchOptions<InstanceType<C>> = {},
 ): TryClass<C, Extract<keyof M, keyof InstanceType<C>>> {
   type K = Extract<keyof M, keyof InstanceType<C>>;
 
