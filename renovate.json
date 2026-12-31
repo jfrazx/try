@@ -1,10 +1,35 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "security:minimumReleaseAgeNpm"],
+  "extends": [
+    "config:recommended",
+    "security:minimumReleaseAgeNpm",
+    "helpers:pinGitHubActionDigestsToSemver"
+  ],
   "packageRules": [
     {
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
       "automerge": true
+    },
+    {
+      "description": "The npm preset above does not cover actions",
+      "matchDepTypes": ["action", "workflow"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Actions are pinned to an exact version, so a new digest under the same version means its tag was moved",
+      "matchDepTypes": ["action", "workflow"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": false
+    },
+    {
+      "description": "Runs in the release job with publish rights, and no required check runs it",
+      "matchPackageNames": ["semantic-release", "@semantic-release/*"],
+      "automerge": false
+    },
+    {
+      "description": "Runs in the release job with publish rights",
+      "matchFileNames": [".github/workflows/release.yml"],
+      "automerge": false
     }
   ],
   "platformAutomerge": true

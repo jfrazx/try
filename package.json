@@ -43,7 +43,8 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "coverage": "jest --coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "spell": "cspell lint --no-progress --fail-fast \"**\""
   },
   "keywords": [
     "try",
@@ -65,6 +66,7 @@
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.0.0",
+    "cspell": "^10.7.0",
     "eslint": "^10.10.0",
     "eslint-config-prettier": "^10.1.8",
     "globals": "^17.12.0",
@@ -73,6 +75,7 @@
     "prettier": "^3.9.7",
     "publint": "^0.3.24",
     "reflect-metadata": "^0.2.2",
+    "semantic-release": "^25.0.9",
     "tsdown": "^0.23.0",
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
