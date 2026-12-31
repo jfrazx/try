@@ -700,6 +700,10 @@ Members must also be instance members. A static is handed the constructor rather
 than the prototype, so it never reaches the registry `@TryCatch()` builds —
 `@CatchError()` is the one to reach for there, since it needs no registry.
 
+A static method or field on a `@TryCatch` class is currently a type error,
+TS1270, though it works when run. Until that is fixed, put
+`// @ts-expect-error` on the line above `@TryCatch()`.
+
 ## Other decorators
 
 A caught method or getter is replaced by a wrapper, and a wrapped class or
@@ -941,8 +945,8 @@ second, since TypeScript leaves it out of the names the first can take.
   checked against it. TypeScript reads only the last overload, which may not be
   the one that was called.
 - Where a method's rest parameter is a type parameter of its class, as in
-  `emit(name: string, ...args: A)`, an annotated handler can't be checked and is
-  refused. Name the member instead: `@CatchError<Emitter<any>, 'emit'>`.
+  `emit(name: string, ...args: A)`, an annotated handler may be refused even
+  when it fits. Name the member instead: `@CatchError<Emitter<any>, 'emit'>`.
 - The class-wide `runOnError` of `@TryCatch()` keeps `any[]`.
 
 ### Class-wide defaults

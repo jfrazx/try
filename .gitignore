@@ -8,6 +8,7 @@ dist/
 build/
 coverage/
 docs/api/
+docs/superpowers/
 node_modules/
 .yarn/
 
