@@ -701,9 +701,40 @@ Members must also be instance members. A static is handed the constructor rather
 than the prototype, so it never reaches the registry `@TryCatch()` builds —
 `@CatchError()` is the one to reach for there, since it needs no registry.
 
-A static method or field on a `@TryCatch` class is currently a type error,
-TS1270, though it works when run. Until that is fixed, put
-`// @ts-expect-error` on the line above `@TryCatch()`.
+The class can still have statics of its own, and it can be abstract. The
+decorated class is typed as the class you wrote, so both stay as declared.
+
+An instance built while the class is still being defined is not covered, though
+its type says it is. `static instance = new Config()` and a `static` block both
+run before `@TryCatch()` does, so what they build has no `.try`, and reading
+`Config.instance.try.parse` throws a `TypeError`. Build it on first use instead:
+
+```ts
+import { TryCatch, Try, type TryCatchExtension } from '@status/try';
+
+interface Config extends TryCatchExtension<Config, 'parse'> {}
+
+@TryCatch<Config>()
+class Config {
+  private static shared?: Config;
+
+  static get instance(): Config {
+    return (this.shared ??= new this());
+  }
+
+  @Try()
+  parse(): string {
+    throw new Error('bad json');
+  }
+}
+
+Config.instance.try.parse(); // null
+```
+
+Construct through `this` there, and in a static factory. Some compilers, swc
+among them, leave the class's own name inside its body pointing at the
+undecorated class, so `new Config()` in a static would still build an instance
+with no `.try`.
 
 ## Other decorators
 
