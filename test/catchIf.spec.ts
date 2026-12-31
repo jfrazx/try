@@ -254,6 +254,17 @@ describe('catchIf', () => {
       expect(catchIf).toHaveBeenCalledTimes(1);
     });
 
+    it('should not handle again what runOnError throws', () => {
+      const broken = new Error('handler');
+      const runOnError = jest.fn(() => {
+        throw broken;
+      });
+      const safe = tryFn(() => eager, { runOnError, returnOnError: 'fallback' });
+
+      expect(thrownBy(() => safe.try())).toBe(broken);
+      expect(runOnError).toHaveBeenCalledTimes(1);
+    });
+
     it('should still catch what catch itself throws', () => {
       const failing = { catch: () => fail(other) };
 
